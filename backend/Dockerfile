@@ -11,8 +11,12 @@ COPY requirements.txt requirements-browser.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 RUN if [ "$INSTALL_PLAYWRIGHT" = "true" ]; then \
+      apt-get update && \
+      apt-get install -y --no-install-recommends libatomic1 && \
+      rm -rf /var/lib/apt/lists/* && \
       pip install --no-cache-dir -r requirements-browser.txt && \
-      playwright install chromium --with-deps; \
+      playwright install chromium --with-deps && \
+      rm -rf /var/lib/apt/lists/*; \
     fi
 
 COPY alembic.ini ./
