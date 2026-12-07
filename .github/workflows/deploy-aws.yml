@@ -139,7 +139,7 @@ jobs:
           profile_flag = "--profile whatsapp" if enable_whatsapp else ""
 
           script_lines = [
-              "set -euo pipefail",
+              "set -eu",
               "for i in $(seq 1 30); do command -v docker >/dev/null 2>&1 && break; sleep 4; done",
               "command -v docker >/dev/null 2>&1 || { echo 'Docker not installed yet'; exit 1; }",
               "mkdir -p /opt/auto_notifier/data /opt/auto_notifier/whatsapp-data",

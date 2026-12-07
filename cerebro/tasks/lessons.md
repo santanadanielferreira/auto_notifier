@@ -9,3 +9,5 @@
 - **gh e aws CLI no Windows local**: instalados em `C:\Program Files\GitHub CLI\gh.exe` e `C:\Program Files\Amazon\AWSCLIV2\aws.exe` (usar caminho explícito quando não estiverem no PATH da sessão).
 - **AWS Free Tier**: Fargate não tem camada gratuita permanente e IPv4 público adicional é cobrado; usar EC2 `t3.micro` + 2 GB Swap e SQLite WAL (ou RDS privado sem IP público).
 - **Playwright em `python:3.12-slim`**: o driver Node embutido do Playwright exige `libatomic1` instalado via `apt-get` antes de rodar `playwright install chromium --with-deps`.
+- **GitHub OIDC `sub` com IDs imutáveis**: o GitHub pode enviar `repo:<owner>@<owner_id>/<repo>@<repo_id>:ref:refs/heads/main` na claim `sub`; sempre incluir ou conferir o formato exato via CloudTrail na trust policy IAM.
+- **AWS SSM `AWS-RunShellScript` no Ubuntu**: roda em `/bin/sh` (`dash`), não `bash`; usar `set -eu` (sem `-o pipefail`).
