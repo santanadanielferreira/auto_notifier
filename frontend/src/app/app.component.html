@@ -1,0 +1,20 @@
+<header class="topbar">
+  <div class="topbar-inner">
+    <a routerLink="/" class="brand">
+      <span class="dot"></span>
+      <span>Auto Notifier</span>
+    </a>
+
+    <nav class="nav">
+      <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">
+        Monitoramentos
+      </a>
+      <a routerLink="/channels" routerLinkActive="active">Canais</a>
+      <a routerLink="/runs" routerLinkActive="active">Historico</a>
+    </nav>
+  </div>
+</header>
+
+<main class="container">
+  <router-outlet />
+</main>

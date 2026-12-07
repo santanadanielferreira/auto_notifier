@@ -1,0 +1,35 @@
+services:
+  backend:
+    image: ghcr.io/santanadanielferreira/auto_notifier-backend:latest
+    container_name: auto-notifier-backend
+    restart: unless-stopped
+    shm_size: 512m
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  frontend:
+    image: ghcr.io/santanadanielferreira/auto_notifier-frontend:latest
+    container_name: auto-notifier-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "80:80"
+
+  whatsapp:
+    image: aldinokemal2104/go-whatsapp-web-multidevice:latest
+    container_name: auto-notifier-whatsapp
+    profiles: ["whatsapp"]
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      APP_BASIC_AUTH: ${WA_BASIC_AUTH:-admin:changeme}
+    volumes:
+      - ./whatsapp-data:/app/storages
+    ports:
+      - "127.0.0.1:3000:3000"
