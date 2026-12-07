@@ -1,9 +1,20 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, Field
+
+
+class LoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    username: str
 
 
 class ModuleDescriptorOut(BaseModel):
@@ -31,6 +42,7 @@ class WatcherCreate(BaseModel):
     schedule_type: Literal["interval", "cron"] = "interval"
     schedule_value: str = Field(default="60", min_length=1, max_length=64)
     is_active: bool = True
+    allow_public_signup: bool = False
     channel_ids: List[int] = Field(default_factory=list)
 
 
@@ -40,6 +52,7 @@ class WatcherUpdate(BaseModel):
     schedule_type: Optional[Literal["interval", "cron"]] = None
     schedule_value: Optional[str] = Field(default=None, min_length=1, max_length=64)
     is_active: Optional[bool] = None
+    allow_public_signup: Optional[bool] = None
     channel_ids: Optional[List[int]] = None
 
 
@@ -55,6 +68,7 @@ class WatcherOut(BaseModel):
     schedule_type: str
     schedule_value: str
     is_active: bool
+    allow_public_signup: bool
     status: str
     last_state_json: Dict[str, Any]
     last_summary: Optional[str]
@@ -63,8 +77,21 @@ class WatcherOut(BaseModel):
     last_match_at: Optional[datetime]
     next_run_at: Optional[datetime] = None
     channel_ids: List[int]
+    subscriptions_count: int = 0
     created_at: datetime
     updated_at: datetime
+
+
+class PublicWatcherInfo(BaseModel):
+    id: int
+    name: str
+    module_slug: str
+    allow_public_signup: bool
+
+
+class RenewLinkOut(BaseModel):
+    url: str
+    token: str
 
 
 class ChannelCreate(BaseModel):
@@ -107,3 +134,55 @@ class CheckRunOut(BaseModel):
     notified: bool
     error_message: Optional[str]
     payload_json: Dict[str, Any]
+
+
+class SubscriberCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    phone: str = Field(min_length=8, max_length=32)
+    email: Optional[str] = Field(default=None, max_length=180)
+    is_active: bool = True
+
+
+class SubscriberUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    phone: Optional[str] = Field(default=None, min_length=8, max_length=32)
+    email: Optional[str] = Field(default=None, max_length=180)
+    is_active: Optional[bool] = None
+
+
+class SubscriberOut(BaseModel):
+    id: int
+    name: str
+    phone: str
+    email: Optional[str]
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class SubscriptionCreate(BaseModel):
+    subscriber_id: int
+    target_date: Optional[date] = None
+    preferred_posts: Optional[str] = None
+    is_active: bool = True
+
+
+class PublicSubscribeRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    phone: str = Field(min_length=8, max_length=32)
+    email: Optional[str] = Field(default=None, max_length=180)
+    target_date: Optional[date] = None
+    preferred_posts: Optional[str] = None
+
+
+class WatcherSubscriptionOut(BaseModel):
+    id: int
+    watcher_id: int
+    subscriber_id: int
+    subscriber_name: str
+    subscriber_phone: str
+    target_date: Optional[date]
+    preferred_posts: Optional[str]
+    last_notified_value: Optional[str]
+    is_active: bool
+    created_at: datetime

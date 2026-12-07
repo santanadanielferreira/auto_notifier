@@ -1,10 +1,19 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Dict, List, Optional
 
 import httpx
 from apscheduler.triggers.cron import CronTrigger
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    WebSocket,
+    status,
+)
 from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -15,22 +24,55 @@ from app.api.schemas import (
     ChannelTestRequest,
     ChannelUpdate,
     CheckRunOut,
+    LoginRequest,
     ModuleDescriptorOut,
     NotifierDescriptorOut,
+    PublicSubscribeRequest,
+    PublicWatcherInfo,
+    RenewLinkOut,
+    SubscriberCreate,
+    SubscriberOut,
+    SubscriberUpdate,
+    SubscriptionCreate,
+    TokenResponse,
     WatcherCreate,
     WatcherOut,
     WatcherSessionUpdate,
+    WatcherSubscriptionOut,
     WatcherUpdate,
+)
+from app.core.auth import (
+    create_access_token,
+    create_session_renew_token,
+    require_admin,
+    verify_credentials,
 )
 from app.core.config import Settings, get_settings
 from app.core.crypto import decrypt_dict, encrypt_dict
-from app.db.models import CheckRun, NotificationChannel, Watcher
+from app.db.models import (
+    CheckRun,
+    NotificationChannel,
+    Subscriber,
+    Watcher,
+    WatcherSubscription,
+)
 from app.db.session import get_db
 from app.modules.registry import module_registry
 from app.notifiers.base import NotificationMessage
 from app.notifiers.registry import notifier_registry
+from app.services.live_session import handle_live_session_ws
 
 router = APIRouter(prefix="/api")
+
+
+def _normalize_phone(raw: str) -> str:
+    digits = "".join(ch for ch in raw if ch.isdigit())
+    if len(digits) < 8:
+        raise HTTPException(
+            status_code=422,
+            detail="Numero de telefone/WhatsApp invalido (use DDI+DDD+numero).",
+        )
+    return digits
 
 
 def _mask_secrets(schema: Dict[str, Any], data: Dict[str, Any]) -> Dict[str, Any]:
@@ -81,14 +123,22 @@ def _validate_schedule(schedule_type: str, schedule_value: str) -> None:
 def _watcher_to_out(watcher: Watcher, request: Request) -> WatcherOut:
     scheduler = getattr(request.app.state, "scheduler", None)
     next_run_at = scheduler.get_next_run_at(watcher.id) if scheduler else None
+    try:
+        mod = module_registry.get(watcher.module_slug)
+        schema = mod.config_model.model_json_schema()
+        masked_cfg = _mask_secrets(schema, watcher.config_json or {})
+    except KeyError:
+        masked_cfg = watcher.config_json or {}
+
     return WatcherOut(
         id=watcher.id,
         name=watcher.name,
         module_slug=watcher.module_slug,
-        config_json=watcher.config_json or {},
+        config_json=masked_cfg,
         schedule_type=watcher.schedule_type,
         schedule_value=watcher.schedule_value,
         is_active=watcher.is_active,
+        allow_public_signup=watcher.allow_public_signup,
         status=watcher.status,
         last_state_json=watcher.last_state_json or {},
         last_summary=watcher.last_summary,
@@ -97,6 +147,7 @@ def _watcher_to_out(watcher: Watcher, request: Request) -> WatcherOut:
         last_match_at=watcher.last_match_at,
         next_run_at=next_run_at,
         channel_ids=[ch.id for ch in watcher.channels],
+        subscriptions_count=len(watcher.subscriptions),
         created_at=watcher.created_at,
         updated_at=watcher.updated_at,
     )
@@ -117,23 +168,134 @@ def _channel_to_out(channel: NotificationChannel, settings: Settings) -> Channel
     )
 
 
+def _sub_to_out(sub: WatcherSubscription) -> WatcherSubscriptionOut:
+    return WatcherSubscriptionOut(
+        id=sub.id,
+        watcher_id=sub.watcher_id,
+        subscriber_id=sub.subscriber_id,
+        subscriber_name=sub.subscriber.name,
+        subscriber_phone=sub.subscriber.phone,
+        target_date=sub.target_date,
+        preferred_posts=sub.preferred_posts,
+        last_notified_value=sub.last_notified_value,
+        is_active=sub.is_active,
+        created_at=sub.created_at,
+    )
+
+
+# --- Public / Auth endpoints ---
+
+
 @router.get("/health")
 def health() -> Dict[str, str]:
     return {"status": "ok"}
 
 
+@router.post("/auth/login", response_model=TokenResponse)
+def login(payload: LoginRequest, settings: Settings = Depends(get_settings)) -> TokenResponse:
+    if not verify_credentials(payload.username, payload.password, settings):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Usuario ou senha invalidos.",
+        )
+    token = create_access_token(
+        subject=payload.username,
+        secret_key=settings.SECRET_KEY,
+        expires_minutes=settings.JWT_EXPIRE_HOURS * 60,
+        purpose="admin",
+    )
+    return TokenResponse(access_token=token, username=payload.username)
+
+
+@router.get("/auth/me")
+def me(admin: Dict[str, Any] = Depends(require_admin)) -> Dict[str, str]:
+    return {"username": str(admin.get("sub", "admin"))}
+
+
+@router.get("/public/watchers/{watcher_id}", response_model=PublicWatcherInfo)
+def get_public_watcher_info(watcher_id: int, db: Session = Depends(get_db)) -> PublicWatcherInfo:
+    watcher = db.get(Watcher, watcher_id)
+    if watcher is None or not watcher.allow_public_signup:
+        raise HTTPException(status_code=404, detail="Inscricao publica nao disponivel para este monitoramento.")
+    return PublicWatcherInfo(
+        id=watcher.id,
+        name=watcher.name,
+        module_slug=watcher.module_slug,
+        allow_public_signup=watcher.allow_public_signup,
+    )
+
+
+@router.post("/public/watchers/{watcher_id}/subscribe", response_model=WatcherSubscriptionOut, status_code=status.HTTP_201_CREATED)
+def public_subscribe(
+    watcher_id: int,
+    payload: PublicSubscribeRequest,
+    db: Session = Depends(get_db),
+) -> WatcherSubscriptionOut:
+    watcher = db.get(Watcher, watcher_id)
+    if watcher is None or not watcher.allow_public_signup:
+        raise HTTPException(status_code=404, detail="Inscricao publica nao disponivel para este monitoramento.")
+
+    phone = _normalize_phone(payload.phone)
+    subscriber = db.scalar(select(Subscriber).where(Subscriber.phone == phone))
+    if subscriber is None:
+        subscriber = Subscriber(
+            name=payload.name.strip(),
+            phone=phone,
+            email=payload.email,
+            is_active=True,
+        )
+        db.add(subscriber)
+        db.flush()
+    else:
+        subscriber.name = payload.name.strip()
+        if payload.email is not None:
+            subscriber.email = payload.email
+        subscriber.is_active = True
+
+    existing_sub = db.scalar(
+        select(WatcherSubscription).where(
+            WatcherSubscription.watcher_id == watcher_id,
+            WatcherSubscription.subscriber_id == subscriber.id,
+        )
+    )
+    if existing_sub is None:
+        existing_sub = WatcherSubscription(
+            watcher_id=watcher_id,
+            subscriber_id=subscriber.id,
+            target_date=payload.target_date,
+            preferred_posts=payload.preferred_posts,
+            is_active=True,
+        )
+        db.add(existing_sub)
+    else:
+        existing_sub.target_date = payload.target_date
+        existing_sub.preferred_posts = payload.preferred_posts
+        existing_sub.is_active = True
+
+    db.commit()
+    db.refresh(existing_sub)
+    return _sub_to_out(existing_sub)
+
+
+# --- Admin endpoints ---
+
+
 @router.get("/modules", response_model=List[ModuleDescriptorOut])
-def list_modules() -> List[dict]:
+def list_modules(_admin: Dict[str, Any] = Depends(require_admin)) -> List[dict]:
     return module_registry.list_modules()
 
 
 @router.get("/notifiers", response_model=List[NotifierDescriptorOut])
-def list_notifiers() -> List[dict]:
+def list_notifiers(_admin: Dict[str, Any] = Depends(require_admin)) -> List[dict]:
     return notifier_registry.list_notifiers()
 
 
 @router.get("/watchers", response_model=List[WatcherOut])
-def list_watchers(request: Request, db: Session = Depends(get_db)) -> List[WatcherOut]:
+def list_watchers(
+    request: Request,
+    db: Session = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> List[WatcherOut]:
     watchers = db.scalars(select(Watcher).order_by(Watcher.id.desc())).all()
     return [_watcher_to_out(w, request) for w in watchers]
 
@@ -143,6 +305,7 @@ def create_watcher(
     payload: WatcherCreate,
     request: Request,
     db: Session = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_admin),
 ) -> WatcherOut:
     try:
         mod = module_registry.get(payload.module_slug)
@@ -173,6 +336,7 @@ def create_watcher(
         schedule_type=payload.schedule_type,
         schedule_value=payload.schedule_value,
         is_active=payload.is_active,
+        allow_public_signup=payload.allow_public_signup,
         channels=channels,
     )
     db.add(watcher)
@@ -187,7 +351,12 @@ def create_watcher(
 
 
 @router.get("/watchers/{watcher_id}", response_model=WatcherOut)
-def get_watcher(watcher_id: int, request: Request, db: Session = Depends(get_db)) -> WatcherOut:
+def get_watcher(
+    watcher_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> WatcherOut:
     watcher = db.get(Watcher, watcher_id)
     if watcher is None:
         raise HTTPException(status_code=404, detail="Watcher nao encontrado.")
@@ -200,6 +369,7 @@ def update_watcher(
     payload: WatcherUpdate,
     request: Request,
     db: Session = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_admin),
 ) -> WatcherOut:
     watcher = db.get(Watcher, watcher_id)
     if watcher is None:
@@ -210,8 +380,10 @@ def update_watcher(
     if payload.name is not None:
         watcher.name = payload.name
     if payload.config_json is not None:
+        schema = mod.config_model.model_json_schema()
+        merged_cfg = _merge_masked_secrets(schema, watcher.config_json or {}, payload.config_json)
         try:
-            validated_cfg = mod.config_model.model_validate(payload.config_json)
+            validated_cfg = mod.config_model.model_validate(merged_cfg)
         except ValidationError as exc:
             raise HTTPException(status_code=422, detail=exc.errors()) from exc
         watcher.config_json = validated_cfg.model_dump(mode="json")
@@ -224,6 +396,8 @@ def update_watcher(
 
     if payload.is_active is not None:
         watcher.is_active = payload.is_active
+    if payload.allow_public_signup is not None:
+        watcher.allow_public_signup = payload.allow_public_signup
 
     if payload.channel_ids is not None:
         channels = list(
@@ -246,7 +420,12 @@ def update_watcher(
 
 
 @router.delete("/watchers/{watcher_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_watcher(watcher_id: int, request: Request, db: Session = Depends(get_db)) -> None:
+def delete_watcher(
+    watcher_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> None:
     watcher = db.get(Watcher, watcher_id)
     if watcher is None:
         raise HTTPException(status_code=404, detail="Watcher nao encontrado.")
@@ -260,7 +439,12 @@ def delete_watcher(watcher_id: int, request: Request, db: Session = Depends(get_
 
 
 @router.post("/watchers/{watcher_id}/toggle", response_model=WatcherOut)
-def toggle_watcher(watcher_id: int, request: Request, db: Session = Depends(get_db)) -> WatcherOut:
+def toggle_watcher(
+    watcher_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> WatcherOut:
     watcher = db.get(Watcher, watcher_id)
     if watcher is None:
         raise HTTPException(status_code=404, detail="Watcher nao encontrado.")
@@ -283,6 +467,7 @@ def update_watcher_session(
     request: Request,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
+    _admin: Dict[str, Any] = Depends(require_admin),
 ) -> WatcherOut:
     watcher = db.get(Watcher, watcher_id)
     if watcher is None:
@@ -296,11 +481,28 @@ def update_watcher_session(
     return _watcher_to_out(watcher, request)
 
 
+@router.get("/watchers/{watcher_id}/renew-link", response_model=RenewLinkOut)
+def get_watcher_renew_link(
+    watcher_id: int,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> RenewLinkOut:
+    watcher = db.get(Watcher, watcher_id)
+    if watcher is None:
+        raise HTTPException(status_code=404, detail="Watcher nao encontrado.")
+
+    token = create_session_renew_token(watcher_id, settings.SECRET_KEY, expires_minutes=30)
+    url = f"{settings.PUBLIC_BASE_URL.rstrip('/')}/session-renew/{watcher_id}?token={token}"
+    return RenewLinkOut(url=url, token=token)
+
+
 @router.post("/watchers/{watcher_id}/run", response_model=CheckRunOut)
 async def run_watcher_now(
     watcher_id: int,
     request: Request,
     db: Session = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_admin),
 ) -> CheckRunOut:
     watcher = db.get(Watcher, watcher_id)
     if watcher is None:
@@ -323,10 +525,207 @@ async def run_watcher_now(
     )
 
 
+@router.websocket("/ws/watchers/{watcher_id}/live-session")
+async def live_session_ws(
+    websocket: WebSocket,
+    watcher_id: int,
+    token: str = Query(default=""),
+    w: int = Query(default=1024),
+    h: int = Query(default=768),
+    settings: Settings = Depends(get_settings),
+) -> None:
+    runner = getattr(websocket.app.state, "runner", None)
+    semaphore = runner._browser_semaphore if runner else asyncio.Semaphore(1)
+    await handle_live_session_ws(
+        websocket=websocket,
+        watcher_id=watcher_id,
+        token=token,
+        width=w,
+        height=h,
+        settings=settings,
+        browser_semaphore=semaphore,
+    )
+
+
+# --- Subscribers & Subscriptions ---
+
+
+@router.get("/subscribers", response_model=List[SubscriberOut])
+def list_subscribers(
+    db: Session = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> List[SubscriberOut]:
+    subs = db.scalars(select(Subscriber).order_by(Subscriber.id.desc())).all()
+    return [
+        SubscriberOut(
+            id=s.id,
+            name=s.name,
+            phone=s.phone,
+            email=s.email,
+            is_active=s.is_active,
+            created_at=s.created_at,
+            updated_at=s.updated_at,
+        )
+        for s in subs
+    ]
+
+
+@router.post("/subscribers", response_model=SubscriberOut, status_code=status.HTTP_201_CREATED)
+def create_subscriber(
+    payload: SubscriberCreate,
+    db: Session = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> SubscriberOut:
+    phone = _normalize_phone(payload.phone)
+    existing = db.scalar(select(Subscriber).where(Subscriber.phone == phone))
+    if existing is not None:
+        raise HTTPException(status_code=409, detail="Ja existe um assinante cadastrado com este WhatsApp.")
+
+    sub = Subscriber(
+        name=payload.name.strip(),
+        phone=phone,
+        email=payload.email,
+        is_active=payload.is_active,
+    )
+    db.add(sub)
+    db.commit()
+    db.refresh(sub)
+    return SubscriberOut(
+        id=sub.id,
+        name=sub.name,
+        phone=sub.phone,
+        email=sub.email,
+        is_active=sub.is_active,
+        created_at=sub.created_at,
+        updated_at=sub.updated_at,
+    )
+
+
+@router.put("/subscribers/{subscriber_id}", response_model=SubscriberOut)
+def update_subscriber(
+    subscriber_id: int,
+    payload: SubscriberUpdate,
+    db: Session = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> SubscriberOut:
+    sub = db.get(Subscriber, subscriber_id)
+    if sub is None:
+        raise HTTPException(status_code=404, detail="Assinante nao encontrado.")
+
+    if payload.name is not None:
+        sub.name = payload.name.strip()
+    if payload.phone is not None:
+        sub.phone = _normalize_phone(payload.phone)
+    if payload.email is not None:
+        sub.email = payload.email
+    if payload.is_active is not None:
+        sub.is_active = payload.is_active
+
+    db.commit()
+    db.refresh(sub)
+    return SubscriberOut(
+        id=sub.id,
+        name=sub.name,
+        phone=sub.phone,
+        email=sub.email,
+        is_active=sub.is_active,
+        created_at=sub.created_at,
+        updated_at=sub.updated_at,
+    )
+
+
+@router.delete("/subscribers/{subscriber_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_subscriber(
+    subscriber_id: int,
+    db: Session = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> None:
+    sub = db.get(Subscriber, subscriber_id)
+    if sub is None:
+        raise HTTPException(status_code=404, detail="Assinante nao encontrado.")
+    db.delete(sub)
+    db.commit()
+
+
+@router.get("/watchers/{watcher_id}/subscriptions", response_model=List[WatcherSubscriptionOut])
+def list_watcher_subscriptions(
+    watcher_id: int,
+    db: Session = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> List[WatcherSubscriptionOut]:
+    watcher = db.get(Watcher, watcher_id)
+    if watcher is None:
+        raise HTTPException(status_code=404, detail="Watcher nao encontrado.")
+    return [_sub_to_out(s) for s in watcher.subscriptions]
+
+
+@router.post(
+    "/watchers/{watcher_id}/subscriptions",
+    response_model=WatcherSubscriptionOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def add_watcher_subscription(
+    watcher_id: int,
+    payload: SubscriptionCreate,
+    db: Session = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> WatcherSubscriptionOut:
+    watcher = db.get(Watcher, watcher_id)
+    if watcher is None:
+        raise HTTPException(status_code=404, detail="Watcher nao encontrado.")
+    subscriber = db.get(Subscriber, payload.subscriber_id)
+    if subscriber is None:
+        raise HTTPException(status_code=404, detail="Assinante nao encontrado.")
+
+    existing = db.scalar(
+        select(WatcherSubscription).where(
+            WatcherSubscription.watcher_id == watcher_id,
+            WatcherSubscription.subscriber_id == payload.subscriber_id,
+        )
+    )
+    if existing is not None:
+        existing.target_date = payload.target_date
+        existing.preferred_posts = payload.preferred_posts
+        existing.is_active = payload.is_active
+        db.commit()
+        db.refresh(existing)
+        return _sub_to_out(existing)
+
+    sub = WatcherSubscription(
+        watcher_id=watcher_id,
+        subscriber_id=payload.subscriber_id,
+        target_date=payload.target_date,
+        preferred_posts=payload.preferred_posts,
+        is_active=payload.is_active,
+    )
+    db.add(sub)
+    db.commit()
+    db.refresh(sub)
+    return _sub_to_out(sub)
+
+
+@router.delete("/watchers/{watcher_id}/subscriptions/{subscription_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_watcher_subscription(
+    watcher_id: int,
+    subscription_id: int,
+    db: Session = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> None:
+    sub = db.get(WatcherSubscription, subscription_id)
+    if sub is None or sub.watcher_id != watcher_id:
+        raise HTTPException(status_code=404, detail="Inscricao nao encontrada.")
+    db.delete(sub)
+    db.commit()
+
+
+# --- Channels & Runs ---
+
+
 @router.get("/channels", response_model=List[ChannelOut])
 def list_channels(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
+    _admin: Dict[str, Any] = Depends(require_admin),
 ) -> List[ChannelOut]:
     channels = db.scalars(select(NotificationChannel).order_by(NotificationChannel.id.desc())).all()
     return [_channel_to_out(ch, settings) for ch in channels]
@@ -337,6 +736,7 @@ def create_channel(
     payload: ChannelCreate,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
+    _admin: Dict[str, Any] = Depends(require_admin),
 ) -> ChannelOut:
     try:
         notifier = notifier_registry.get(payload.channel_type)
@@ -366,6 +766,7 @@ def get_channel(
     channel_id: int,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
+    _admin: Dict[str, Any] = Depends(require_admin),
 ) -> ChannelOut:
     channel = db.get(NotificationChannel, channel_id)
     if channel is None:
@@ -379,6 +780,7 @@ def update_channel(
     payload: ChannelUpdate,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
+    _admin: Dict[str, Any] = Depends(require_admin),
 ) -> ChannelOut:
     channel = db.get(NotificationChannel, channel_id)
     if channel is None:
@@ -408,7 +810,11 @@ def update_channel(
 
 
 @router.delete("/channels/{channel_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_channel(channel_id: int, db: Session = Depends(get_db)) -> None:
+def delete_channel(
+    channel_id: int,
+    db: Session = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> None:
     channel = db.get(NotificationChannel, channel_id)
     if channel is None:
         raise HTTPException(status_code=404, detail="Canal nao encontrado.")
@@ -422,6 +828,7 @@ async def test_channel(
     payload: ChannelTestRequest,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
+    _admin: Dict[str, Any] = Depends(require_admin),
 ) -> Dict[str, str]:
     channel = db.get(NotificationChannel, channel_id)
     if channel is None:
@@ -446,6 +853,7 @@ def list_runs(
     watcher_id: Optional[int] = Query(default=None),
     limit: int = Query(default=50, ge=1, le=200),
     db: Session = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_admin),
 ) -> List[CheckRunOut]:
     stmt = (
         select(CheckRun, Watcher.name)

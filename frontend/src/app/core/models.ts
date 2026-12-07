@@ -41,6 +41,7 @@ export interface Watcher {
   schedule_type: 'interval' | 'cron';
   schedule_value: string;
   is_active: boolean;
+  allow_public_signup: boolean;
   status: string;
   last_state_json: Record<string, unknown>;
   last_summary: string | null;
@@ -49,6 +50,7 @@ export interface Watcher {
   last_match_at: string | null;
   next_run_at: string | null;
   channel_ids: number[];
+  subscriptions_count: number;
   created_at: string;
   updated_at: string;
 }
@@ -60,6 +62,7 @@ export interface WatcherPayload {
   schedule_type: 'interval' | 'cron';
   schedule_value: string;
   is_active: boolean;
+  allow_public_signup: boolean;
   channel_ids: number[];
 }
 
@@ -85,4 +88,34 @@ export interface CheckRun {
   notified: boolean;
   error_message: string | null;
   payload_json: Record<string, unknown>;
+}
+
+export interface Subscriber {
+  id: number;
+  name: string;
+  phone: string;
+  email: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WatcherSubscription {
+  id: number;
+  watcher_id: number;
+  subscriber_id: number;
+  subscriber_name: string;
+  subscriber_phone: string;
+  target_date: string | null;
+  preferred_posts: string | null;
+  last_notified_value: string | null;
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface PublicWatcherInfo {
+  id: number;
+  name: string;
+  module_slug: string;
+  allow_public_signup: boolean;
 }

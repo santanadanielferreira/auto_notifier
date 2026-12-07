@@ -2,16 +2,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Callable, Optional
 
 import httpx
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from app.core.auth import create_session_renew_token
 from app.core.config import Settings, get_settings
 from app.core.crypto import decrypt_dict
-from app.db.models import CheckRun, Watcher
+from app.db.models import CheckRun, Watcher, WatcherSubscription
 from app.db.session import SessionLocal
 from app.modules.base import CheckContext, CheckResult, CheckStatus, ExecutionMode
 from app.modules.registry import ModuleRegistry, module_registry
@@ -26,7 +27,7 @@ def utcnow() -> datetime:
 
 
 class CheckRunner:
-    """Executa um Watcher, persiste CheckRun/estado e dispara notificacoes."""
+    """Executa um Watcher, persiste CheckRun/estado e dispara notificacoes (admin e batch)."""
 
     def __init__(
         self,
@@ -66,6 +67,7 @@ class CheckRunner:
             session_data = decrypt_dict(watcher.session_data_encrypted, self._settings.SECRET_KEY)
 
             notified = False
+            batch_sent_count = 0
             try:
                 async with self._build_client() as client:
                     context = CheckContext(
@@ -79,15 +81,38 @@ class CheckRunner:
                     else:
                         result = await mod.check(config_obj, last_state_obj, context)
 
-                    should_notify = (
-                        result.status == CheckStatus.MATCH_FOUND
-                        or (
-                            result.status == CheckStatus.ACTION_REQUIRED
-                            and previous_status != CheckStatus.ACTION_REQUIRED.value
+                    if (
+                        result.status == CheckStatus.ACTION_REQUIRED
+                        and previous_status != CheckStatus.ACTION_REQUIRED.value
+                    ):
+                        renew_token = create_session_renew_token(
+                            watcher.id,
+                            self._settings.SECRET_KEY,
+                            expires_minutes=30,
                         )
-                    )
-                    if should_notify:
-                        notified = await self._dispatch_notifications(watcher, result, client)
+                        renew_url = (
+                            f"{self._settings.PUBLIC_BASE_URL.rstrip('/')}"
+                            f"/session-renew/{watcher.id}?token={renew_token}"
+                        )
+                        base_body = result.notification_body or result.summary
+                        admin_result = result.model_copy(
+                            update={
+                                "notification_body": f"{base_body}\n\nRenove a sessao aqui: {renew_url}"
+                            }
+                        )
+                        notified = await self._dispatch_notifications(watcher, admin_result, client)
+
+                    elif result.status == CheckStatus.MATCH_FOUND or bool(
+                        result.payload.get("earliest_date")
+                    ):
+                        if result.status == CheckStatus.MATCH_FOUND:
+                            notified = await self._dispatch_notifications(watcher, result, client)
+
+                        batch_sent_count = await self._dispatch_batch_subscribers(
+                            watcher, result, client
+                        )
+                        if batch_sent_count > 0:
+                            notified = True
             except Exception as exc:
                 logger.exception("Falha ao executar watcher %s (%s)", watcher.id, watcher.name)
                 result = CheckResult(
@@ -118,6 +143,10 @@ class CheckRunner:
             else:
                 watcher.status = CheckStatus.ERROR.value
 
+            payload = dict(result.payload or {})
+            if batch_sent_count > 0:
+                payload["batch_notified_count"] = batch_sent_count
+
             run = CheckRun(
                 watcher_id=watcher.id,
                 started_at=started_at,
@@ -127,7 +156,7 @@ class CheckRunner:
                 summary=result.summary,
                 notified=notified,
                 error_message=result.error_message,
-                payload_json=result.payload,
+                payload_json=payload,
             )
             db.add(run)
             db.flush()
@@ -144,6 +173,7 @@ class CheckRunner:
         watcher: Watcher,
         result: CheckResult,
         client: httpx.AsyncClient,
+        recipient_override: Optional[str] = None,
     ) -> bool:
         active_channels = [ch for ch in watcher.channels if ch.is_active]
         if not active_channels:
@@ -157,6 +187,7 @@ class CheckRunner:
             watcher_id=watcher.id,
             watcher_name=watcher.name,
             status=result.status.value,
+            recipient_override=recipient_override,
         )
 
         sent_any = False
@@ -175,6 +206,79 @@ class CheckRunner:
                     watcher.id,
                 )
         return sent_any
+
+    async def _dispatch_batch_subscribers(
+        self,
+        watcher: Watcher,
+        result: CheckResult,
+        client: httpx.AsyncClient,
+    ) -> int:
+        active_subs = [
+            sub
+            for sub in watcher.subscriptions
+            if sub.is_active and sub.subscriber and sub.subscriber.is_active
+        ]
+        if not active_subs:
+            return 0
+
+        earliest_raw = result.payload.get("earliest_date")
+        matched_post = str(result.payload.get("matched_post") or "").lower()
+        candidate_value = str(
+            earliest_raw
+            or result.payload.get("lowest_value")
+            or result.summary[:60]
+        )
+
+        earliest_date_obj: Optional[date] = None
+        if isinstance(earliest_raw, str):
+            try:
+                earliest_date_obj = date.fromisoformat(earliest_raw)
+            except ValueError:
+                earliest_date_obj = None
+
+        sent_count = 0
+        for sub in active_subs:
+            if not self._subscription_matches(sub, earliest_date_obj, matched_post, candidate_value, result.status):
+                continue
+
+            if sent_count > 0 and self._settings.BATCH_NOTIFICATION_DELAY_SECONDS > 0:
+                await asyncio.sleep(self._settings.BATCH_NOTIFICATION_DELAY_SECONDS)
+
+            sent = await self._dispatch_notifications(
+                watcher,
+                result,
+                client,
+                recipient_override=sub.subscriber.phone,
+            )
+            if sent:
+                sub.last_notified_value = candidate_value
+                sent_count += 1
+
+        return sent_count
+
+    def _subscription_matches(
+        self,
+        sub: WatcherSubscription,
+        earliest_date_obj: Optional[date],
+        matched_post: str,
+        candidate_value: str,
+        status: CheckStatus,
+    ) -> bool:
+        if sub.last_notified_value == candidate_value:
+            return False
+
+        if sub.target_date is not None and earliest_date_obj is not None:
+            if earliest_date_obj >= sub.target_date:
+                return False
+        elif status != CheckStatus.MATCH_FOUND:
+            return False
+
+        if sub.preferred_posts and matched_post:
+            wanted = [p.strip().lower() for p in sub.preferred_posts.split(",") if p.strip()]
+            if wanted and not any(w in matched_post for w in wanted):
+                return False
+
+        return True
 
     def _prune_history(self, db: Session, watcher_id: int) -> None:
         keep = max(1, self._settings.RUN_HISTORY_RETENTION)

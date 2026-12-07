@@ -9,10 +9,12 @@ atualizado: 2026-12-07
 Plataforma pessoal de auto checagem recorrente em sites (passaporte, entrevista em consulado, preços de passagens e futuros módulos), com painel web simples de configuração e alertas imediatos.
 
 ## Stack Definida
-- **Front-end:** Angular 19+ (Standalone, Reactive Forms dinâmicos via JSON Schema).
+- **Front-end:** Angular 19+ (Standalone, Reactive Forms dinâmicos via JSON Schema), protegido por login de Admin (JWT) e tela de sessão ao vivo (`/session-renew/:id`).
 - **Back-end:** Python (FastAPI + APScheduler + HTTPX + Playwright + SQLAlchemy 2.0 + Alembic).
 - **Banco de dados:** SQLite em modo WAL por padrão (compatível com migração direta para Amazon RDS PostgreSQL privado via `DATABASE_URL`).
+- **Modelo de Assinantes (Batch):** 1 execução do watcher pelo Admin compara o estado e dispara notificações em batch (com deduplicação individual e delay anti-spam) para todos os `subscribers` ativos vinculados.
 - **Notificações:** Interface `BaseNotifier` plugável, iniciando com WhatsApp (driver local `whatsmeow` em Go ou driver oficial Meta Cloud API) e suporte estrutural para Telegram, E-mail (SES/SMTP) e Webhook.
+- **Renovação de Sessão (Opção A):** quando um portal exigir login ou CAPTCHA (`ACTION_REQUIRED`), o alerta vai somente para o Admin com link assinado para o painel abrir o navegador remoto ao vivo (Playwright CDP Screencast via WebSocket) e rotacionar o `storage_state` criptografado.
 
 ## Premissas de Infraestrutura (AWS Free Tier)
 - Região AWS definida: `sa-east-1` (São Paulo).

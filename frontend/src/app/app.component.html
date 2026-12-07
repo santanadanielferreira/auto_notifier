@@ -5,13 +5,17 @@
       <span>Auto Notifier</span>
     </a>
 
-    <nav class="nav">
-      <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">
-        Monitoramentos
-      </a>
-      <a routerLink="/channels" routerLinkActive="active">Canais</a>
-      <a routerLink="/runs" routerLinkActive="active">Historico</a>
-    </nav>
+    @if (auth.isLoggedIn()) {
+      <nav class="nav">
+        <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">
+          Monitoramentos
+        </a>
+        <a routerLink="/subscribers" routerLinkActive="active">Assinantes</a>
+        <a routerLink="/channels" routerLinkActive="active">Canais</a>
+        <a routerLink="/runs" routerLinkActive="active">Historico</a>
+        <button type="button" class="btn btn-sm" (click)="auth.logout()">Sair</button>
+      </nav>
+    }
   </div>
 </header>
 

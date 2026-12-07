@@ -108,23 +108,35 @@ import { DynamicSchemaFormComponent } from '../../shared/dynamic-schema-form/dyn
 
       @if (isEdit() && selectedModule()?.requires_auth_session) {
         <div class="section-box">
-          <h3>Sessao Autenticada (storage_state / cookies JSON)</h3>
+          <h3>Sessao Autenticada (Login ao Vivo ou JSON)</h3>
           <p class="muted">
             Status atual: {{ hasSession() ? 'Sessao salva no servidor' : 'Nenhuma sessao enviada' }}.
-            Envie um JSON quando o portal exigir renovacao de login.
+            Voce pode fazer login ao vivo no navegador remoto ou colar cookies JSON manualmente.
           </p>
+          <div class="session-actions">
+            <a [routerLink]="['/session-renew', watcherId]" class="btn btn-primary btn-sm">
+              Abrir Sessao ao Vivo (Recomendado)
+            </a>
+          </div>
           <div class="form-field">
             <textarea
-              rows="4"
+              rows="3"
               [(ngModel)]="sessionJsonInput"
-              placeholder='{"cookies": {"sessionid": "..."}, "headers": {}}'
+              placeholder='{"cookies": [], "origins": []}'
             ></textarea>
           </div>
           <button type="button" class="btn btn-sm" (click)="uploadSession()">
-            Atualizar Sessao
+            Salvar JSON Manualmente
           </button>
         </div>
       }
+
+      <div class="form-field">
+        <label class="channel-check">
+          <input type="checkbox" [(ngModel)]="allowPublicSignup" />
+          <span>Permitir auto-cadastro de assinantes via link publico (/subscribe/:id)</span>
+        </label>
+      </div>
 
       <div class="form-actions">
         <label class="channel-check">
@@ -191,6 +203,9 @@ import { DynamicSchemaFormComponent } from '../../shared/dynamic-schema-form/dyn
         color: var(--primary);
         text-decoration: underline;
       }
+      .session-actions {
+        margin-bottom: 0.75rem;
+      }
       @media (max-width: 640px) {
         .row-2 {
           grid-template-columns: 1fr;
@@ -220,6 +235,7 @@ export class WatcherFormComponent implements OnInit {
   scheduleType: 'interval' | 'cron' = 'interval';
   scheduleValue = '60';
   isActive = true;
+  allowPublicSignup = false;
   moduleConfig: Record<string, unknown> = {};
   moduleValid = true;
   sessionJsonInput = '';
@@ -264,6 +280,7 @@ export class WatcherFormComponent implements OnInit {
         this.scheduleType = w.schedule_type;
         this.scheduleValue = w.schedule_value;
         this.isActive = w.is_active;
+        this.allowPublicSignup = w.allow_public_signup;
         this.hasSession.set(w.has_session_data);
         this.selectedChannels.set(new Set(w.channel_ids));
       },
@@ -328,6 +345,7 @@ export class WatcherFormComponent implements OnInit {
       schedule_type: this.scheduleType,
       schedule_value: this.scheduleValue.trim(),
       is_active: this.isActive,
+      allow_public_signup: this.allowPublicSignup,
       channel_ids: Array.from(this.selectedChannels()),
     };
 

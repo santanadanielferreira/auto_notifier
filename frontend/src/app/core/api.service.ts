@@ -6,8 +6,11 @@ import {
   ModuleDescriptor,
   NotificationChannel,
   NotifierDescriptor,
+  PublicWatcherInfo,
+  Subscriber,
   Watcher,
   WatcherPayload,
+  WatcherSubscription,
 } from './models';
 
 @Injectable({ providedIn: 'root' })
@@ -57,6 +60,12 @@ export class ApiService {
     });
   }
 
+  getRenewLink(id: number): Observable<{ url: string; token: string }> {
+    return this.http.get<{ url: string; token: string }>(
+      `${this.baseUrl}/watchers/${id}/renew-link`
+    );
+  }
+
   getChannels(): Observable<NotificationChannel[]> {
     return this.http.get<NotificationChannel[]>(`${this.baseUrl}/channels`);
   }
@@ -95,5 +104,69 @@ export class ApiService {
       params = params.set('watcher_id', watcherId);
     }
     return this.http.get<CheckRun[]>(`${this.baseUrl}/runs`, { params });
+  }
+
+  getSubscribers(): Observable<Subscriber[]> {
+    return this.http.get<Subscriber[]>(`${this.baseUrl}/subscribers`);
+  }
+
+  createSubscriber(payload: {
+    name: string;
+    phone: string;
+    email?: string | null;
+    is_active?: boolean;
+  }): Observable<Subscriber> {
+    return this.http.post<Subscriber>(`${this.baseUrl}/subscribers`, payload);
+  }
+
+  deleteSubscriber(id: number): Observable<void> {
+    return this.http.delete<void>(`${this.baseUrl}/subscribers/${id}`);
+  }
+
+  getWatcherSubscriptions(watcherId: number): Observable<WatcherSubscription[]> {
+    return this.http.get<WatcherSubscription[]>(
+      `${this.baseUrl}/watchers/${watcherId}/subscriptions`
+    );
+  }
+
+  addWatcherSubscription(
+    watcherId: number,
+    payload: {
+      subscriber_id: number;
+      target_date?: string | null;
+      preferred_posts?: string | null;
+      is_active?: boolean;
+    }
+  ): Observable<WatcherSubscription> {
+    return this.http.post<WatcherSubscription>(
+      `${this.baseUrl}/watchers/${watcherId}/subscriptions`,
+      payload
+    );
+  }
+
+  deleteWatcherSubscription(watcherId: number, subscriptionId: number): Observable<void> {
+    return this.http.delete<void>(
+      `${this.baseUrl}/watchers/${watcherId}/subscriptions/${subscriptionId}`
+    );
+  }
+
+  getPublicWatcherInfo(watcherId: number): Observable<PublicWatcherInfo> {
+    return this.http.get<PublicWatcherInfo>(`${this.baseUrl}/public/watchers/${watcherId}`);
+  }
+
+  publicSubscribe(
+    watcherId: number,
+    payload: {
+      name: string;
+      phone: string;
+      email?: string | null;
+      target_date?: string | null;
+      preferred_posts?: string | null;
+    }
+  ): Observable<WatcherSubscription> {
+    return this.http.post<WatcherSubscription>(
+      `${this.baseUrl}/public/watchers/${watcherId}/subscribe`,
+      payload
+    );
   }
 }

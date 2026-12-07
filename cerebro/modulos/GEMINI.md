@@ -9,6 +9,7 @@ Documenta os contratos e especificações de cada módulo de checagem suportado 
 | Item | O que é | Status |
 |---|---|---|
 | `contrato-modulo.md` | Guia rápido para criar e registrar um novo módulo na plataforma | ativo |
+| `backend/app/modules/pf_passaporte.py` | Módulo Playwright SINPA/PF com comparação de datas e detecção `ACTION_REQUIRED` | implementado |
 
 ## Quando abrir o quê
 - Vai criar um novo módulo (ex: Passaporte, Consulado, Passagens) → `contrato-modulo.md`

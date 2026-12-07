@@ -73,8 +73,8 @@ import { ModuleDescriptor, Watcher } from '../../core/models';
                 <strong>{{ w.last_run_at ? (w.last_run_at | date: 'dd/MM HH:mm') : 'Nunca' }}</strong>
               </div>
               <div>
-                <span class="meta-label">Proxima</span>
-                <strong>{{ w.next_run_at ? (w.next_run_at | date: 'dd/MM HH:mm') : 'Manual/Pausado' }}</strong>
+                <span class="meta-label">Assinantes</span>
+                <strong>{{ w.subscriptions_count }} inscritos</strong>
               </div>
             </div>
 
@@ -87,6 +87,11 @@ import { ModuleDescriptor, Watcher } from '../../core/models';
               >
                 {{ runningId() === w.id ? 'Executando...' : 'Executar Agora' }}
               </button>
+              @if (w.status === 'ACTION_REQUIRED' || requiresAuth(w.module_slug)) {
+                <a [routerLink]="['/session-renew', w.id]" class="btn btn-sm">
+                  Sessao ao Vivo
+                </a>
+              }
               <a [routerLink]="['/watchers', w.id, 'edit']" class="btn btn-sm">Editar</a>
               <a [routerLink]="['/runs']" [queryParams]="{ watcher_id: w.id }" class="btn btn-sm">
                 Historico
@@ -224,6 +229,10 @@ export class DashboardComponent implements OnInit {
 
   moduleName(slug: string): string {
     return this.modules()[slug]?.name ?? slug;
+  }
+
+  requiresAuth(slug: string): boolean {
+    return this.modules()[slug]?.requires_auth_session ?? false;
   }
 
   scheduleLabel(w: Watcher): string {

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Type
+from typing import Optional, Type
 
 import httpx
 from pydantic import BaseModel
@@ -19,6 +19,7 @@ class NotificationMessage(BaseModel):
     watcher_id: int | None = None
     watcher_name: str | None = None
     status: str | None = None
+    recipient_override: Optional[str] = None
 
 
 class BaseNotifier(ABC):

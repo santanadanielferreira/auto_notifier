@@ -19,6 +19,11 @@ class Settings(BaseSettings):
     APP_NAME: str = "Auto Notifier API"
     DATABASE_URL: str = "sqlite:///./data/auto_notifier.db"
     SECRET_KEY: str = "dev-insecure-change-me-in-production-32bytes"
+    ADMIN_USERNAME: str = "admin"
+    ADMIN_PASSWORD: str = "admin123"
+    PUBLIC_BASE_URL: str = "http://localhost:4200"
+    JWT_EXPIRE_HOURS: int = 24
+    BATCH_NOTIFICATION_DELAY_SECONDS: float = 1.5
     MAX_CONCURRENT_BROWSERS: int = 1
     CORS_ORIGINS: List[str] = ["http://localhost:4200", "http://localhost"]
     RUN_HISTORY_RETENTION: int = 100

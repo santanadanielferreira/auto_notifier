@@ -87,20 +87,21 @@ class WhatsAppNotifier(BaseNotifier):
     ) -> None:
         cfg = WhatsAppConfig.model_validate(config)
         text = f"*{message.title}*\n\n{message.body}"
+        target_phone = (message.recipient_override or cfg.recipient_phone).strip().lstrip("+")
 
         if cfg.driver == "whatsmeow":
-            await self._send_whatsmeow(cfg, text, client)
+            await self._send_whatsmeow(cfg, target_phone, text, client)
         else:
-            await self._send_meta_cloud(cfg, message, text, client)
+            await self._send_meta_cloud(cfg, target_phone, message, text, client)
 
     async def _send_whatsmeow(
         self,
         cfg: WhatsAppConfig,
+        phone: str,
         text: str,
         client: httpx.AsyncClient,
     ) -> None:
         url = f"{cfg.base_url.rstrip('/')}/send/message"
-        phone = cfg.recipient_phone.strip().lstrip("+")
         auth = None
         if cfg.basic_auth_user and cfg.basic_auth_password:
             auth = (cfg.basic_auth_user, cfg.basic_auth_password)
@@ -115,13 +116,13 @@ class WhatsAppNotifier(BaseNotifier):
     async def _send_meta_cloud(
         self,
         cfg: WhatsAppConfig,
+        phone: str,
         message: NotificationMessage,
         text: str,
         client: httpx.AsyncClient,
     ) -> None:
         url = f"https://graph.facebook.com/v21.0/{cfg.meta_phone_number_id}/messages"
         headers = {"Authorization": f"Bearer {cfg.meta_access_token}"}
-        phone = cfg.recipient_phone.strip().lstrip("+")
 
         if cfg.meta_template_name:
             payload = {

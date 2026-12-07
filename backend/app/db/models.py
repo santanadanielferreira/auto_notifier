@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Any, Dict, List, Optional
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Integer, JSON, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -40,6 +40,7 @@ class Watcher(Base):
     schedule_type: Mapped[str] = mapped_column(String(20), nullable=False, default="interval")
     schedule_value: Mapped[str] = mapped_column(String(64), nullable=False, default="60")
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    allow_public_signup: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="IDLE")
     last_state_json: Mapped[Dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     last_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
@@ -59,11 +60,67 @@ class Watcher(Base):
         back_populates="watchers",
         lazy="selectin",
     )
+    subscriptions: Mapped[List["WatcherSubscription"]] = relationship(
+        back_populates="watcher",
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
     runs: Mapped[List["CheckRun"]] = relationship(
         back_populates="watcher",
         cascade="all, delete-orphan",
         lazy="raise",
     )
+
+
+class Subscriber(Base):
+    """Usuario cadastrado para receber alertas em batch de watchers."""
+
+    __tablename__ = "subscribers"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    phone: Mapped[str] = mapped_column(String(32), nullable=False, unique=True, index=True)
+    email: Mapped[Optional[str]] = mapped_column(String(180), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
+        onupdate=utcnow,
+    )
+
+    subscriptions: Mapped[List["WatcherSubscription"]] = relationship(
+        back_populates="subscriber",
+        cascade="all, delete-orphan",
+        lazy="raise",
+    )
+
+
+class WatcherSubscription(Base):
+    """Vinculo entre um assinante e um watcher com filtros e deduplicacao proprios."""
+
+    __tablename__ = "watcher_subscriptions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    watcher_id: Mapped[int] = mapped_column(
+        ForeignKey("watchers.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    subscriber_id: Mapped[int] = mapped_column(
+        ForeignKey("subscribers.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    target_date: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
+    preferred_posts: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    last_notified_value: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+    watcher: Mapped[Watcher] = relationship(back_populates="subscriptions")
+    subscriber: Mapped[Subscriber] = relationship(back_populates="subscriptions", lazy="selectin")
 
 
 class NotificationChannel(Base):

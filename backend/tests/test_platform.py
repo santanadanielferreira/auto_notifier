@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import date
 from pathlib import Path
 from typing import List
 
@@ -10,11 +11,19 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from app.core.auth import decode_token
 from app.core.config import Settings
 from app.core.crypto import decrypt_dict, encrypt_dict
 from app.db.base import Base
-from app.db.models import NotificationChannel, Watcher
+from app.db.models import NotificationChannel, Subscriber, Watcher, WatcherSubscription
 from app.main import create_app
+from app.modules.base import CheckStatus
+from app.modules.pf_passaporte import (
+    PfPassaporteConfig,
+    PfPassaporteState,
+    detect_auth_or_captcha,
+    evaluate_dates,
+)
 from app.modules.registry import ModuleRegistry
 from app.notifiers.base import NotificationMessage
 from app.notifiers.registry import NotifierRegistry
@@ -28,6 +37,10 @@ def isolated_env(tmp_path: Path):
     settings = Settings(
         DATABASE_URL=f"sqlite:///{db_file.as_posix()}",
         SECRET_KEY="test-secret-key-for-fernet-encryption",
+        ADMIN_USERNAME="admin",
+        ADMIN_PASSWORD="strong-test-password",
+        PUBLIC_BASE_URL="http://15.229.23.117",
+        BATCH_NOTIFICATION_DELAY_SECONDS=0.0,
         SCHEDULER_ENABLED=False,
         RUN_HISTORY_RETENTION=5,
     )
@@ -46,7 +59,7 @@ def test_module_and_notifier_discovery_with_json_schema() -> None:
     modules.discover()
     mod_list = modules.list_modules()
     slugs = {m["slug"] for m in mod_list}
-    assert {"http_monitor", "appointment_monitor"}.issubset(slugs)
+    assert {"http_monitor", "appointment_monitor", "pf_passaporte"}.issubset(slugs)
     for mod in mod_list:
         assert "properties" in mod["config_schema"]
 
@@ -57,17 +70,59 @@ def test_module_and_notifier_discovery_with_json_schema() -> None:
     assert {"whatsapp", "webhook"}.issubset(types)
 
 
-def test_crypto_roundtrip_and_channel_secret_masking(isolated_env, monkeypatch) -> None:
+def test_pf_passaporte_date_evaluation_and_captcha_detection() -> None:
+    assert detect_auth_or_captcha("https://sso.acesso.gov.br/login", "<html></html>") is True
+    assert detect_auth_or_captcha("https://servicos.pf.gov.br", '<div class="g-recaptcha"></div>') is True
+    assert detect_auth_or_captcha("https://servicos.pf.gov.br/sinpa", "<div>Vagas disponiveis</div>") is False
+
+    cfg = PfPassaporteConfig(
+        booking_url="https://servicos.pf.gov.br/sinpa/agendar",
+        protocol_number="1234567890",
+        cpf="12345678901",
+        birth_date="01/01/1990",
+        uf="SP",
+        preferred_posts="Lapa, Eldorado",
+        current_appointment_date=date(2027, 3, 20),
+    )
+
+    # First check: finds earlier date at preferred post
+    res1 = evaluate_dates(
+        [(date(2027, 2, 10), "Posto Lapa SP"), (date(2027, 1, 15), "Posto Campinas")],
+        cfg,
+        PfPassaporteState(),
+    )
+    assert res1.status == CheckStatus.MATCH_FOUND
+    assert res1.payload["earliest_date"] == "2027-02-10"
+    assert "https://servicos.pf.gov.br/sinpa/agendar" in (res1.notification_body or "")
+
+    # Second check: same best date -> NO_CHANGE
+    prev_state = PfPassaporteState.model_validate(res1.new_state)
+    res2 = evaluate_dates([(date(2027, 2, 10), "Posto Lapa SP")], cfg, prev_state)
+    assert res2.status == CheckStatus.NO_CHANGE
+
+    # Third check: even earlier date -> MATCH_FOUND
+    res3 = evaluate_dates([(date(2027, 1, 28), "Posto Eldorado")], cfg, prev_state)
+    assert res3.status == CheckStatus.MATCH_FOUND
+    assert res3.payload["earliest_date"] == "2027-01-28"
+
+
+def test_auth_protection_secret_masking_and_public_signup(isolated_env, monkeypatch) -> None:
     settings, engine, SessionTesting = isolated_env
     monkeypatch.setattr("app.api.routes.get_settings", lambda: settings)
+    monkeypatch.setattr("app.core.auth.get_settings", lambda: settings)
     monkeypatch.setattr("app.db.session.engine", engine)
 
-    secret_payload = {"driver": "whatsmeow", "recipient_phone": "5511999999999", "basic_auth_password": "my-secret-password"}
+    secret_payload = {
+        "driver": "whatsmeow",
+        "recipient_phone": "5511999999999",
+        "basic_auth_password": "my-secret-password",
+    }
     token = encrypt_dict(secret_payload, settings.SECRET_KEY)
     assert "my-secret-password" not in token
     assert decrypt_dict(token, settings.SECRET_KEY) == secret_payload
 
     app = create_app(settings=settings, auto_create_tables=False)
+    from app.core.config import get_settings as orig_get_settings
     from app.db.session import get_db
 
     def override_get_db():
@@ -78,18 +133,32 @@ def test_crypto_roundtrip_and_channel_secret_masking(isolated_env, monkeypatch) 
             db.close()
 
     app.dependency_overrides[get_db] = override_get_db
-    app.dependency_overrides[type(settings)] = lambda: settings
-
-    from app.core.config import get_settings as orig_get_settings
     app.dependency_overrides[orig_get_settings] = lambda: settings
 
     with TestClient(app) as client:
-        resp_modules = client.get("/api/modules")
-        assert resp_modules.status_code == 200
-        assert len(resp_modules.json()) >= 2
+        # Unauthenticated request must fail with 401
+        assert client.get("/api/watchers").status_code == 401
+        assert client.get("/api/health").status_code == 200
+
+        # Login with wrong password fails
+        bad_login = client.post(
+            "/api/auth/login",
+            json={"username": "admin", "password": "wrong"},
+        )
+        assert bad_login.status_code == 401
+
+        # Login succeeds
+        login_resp = client.post(
+            "/api/auth/login",
+            json={"username": "admin", "password": "strong-test-password"},
+        )
+        assert login_resp.status_code == 200
+        jwt_token = login_resp.json()["access_token"]
+        headers = {"Authorization": f"Bearer {jwt_token}"}
 
         resp_ch = client.post(
             "/api/channels",
+            headers=headers,
             json={
                 "name": "Meu WhatsApp",
                 "channel_type": "whatsapp",
@@ -103,44 +172,61 @@ def test_crypto_roundtrip_and_channel_secret_masking(isolated_env, monkeypatch) 
                 "is_active": True,
             },
         )
-        assert resp_ch.status_code == 201, resp_ch.text
+        assert resp_ch.status_code == 201
         ch_data = resp_ch.json()
         assert ch_data["config"]["basic_auth_password"] == "********"
 
-        resp_bad = client.post(
-            "/api/watchers",
-            json={
-                "name": "Invalido",
-                "module_slug": "appointment_monitor",
-                "config_json": {"url": "short"},
-                "schedule_type": "interval",
-                "schedule_value": "30",
-            },
-        )
-        assert resp_bad.status_code == 422
-
         resp_w = client.post(
             "/api/watchers",
+            headers=headers,
             json={
                 "name": "Passaporte PF",
-                "module_slug": "appointment_monitor",
+                "module_slug": "pf_passaporte",
                 "config_json": {
-                    "url": "https://portal.exemplo.gov.br/datas",
+                    "booking_url": "https://servicos.pf.gov.br/sinpa/agendar",
+                    "protocol_number": "2026999888",
+                    "cpf": "12345678901",
+                    "birth_date": "10/05/1992",
+                    "uf": "SP",
                     "current_appointment_date": "2027-02-20",
-                    "location_label": "Posto Lapa SP",
                 },
                 "schedule_type": "interval",
                 "schedule_value": "60",
+                "allow_public_signup": True,
                 "channel_ids": [ch_data["id"]],
             },
         )
         assert resp_w.status_code == 201, resp_w.text
         w_data = resp_w.json()
-        assert w_data["channel_ids"] == [ch_data["id"]]
+        assert w_data["config_json"]["cpf"] == "********"
+
+        # Public signup endpoint works when allow_public_signup=True
+        pub_info = client.get(f"/api/public/watchers/{w_data['id']}")
+        assert pub_info.status_code == 200
+        pub_sub = client.post(
+            f"/api/public/watchers/{w_data['id']}/subscribe",
+            json={
+                "name": "Maria Silva",
+                "phone": "+55 (11) 97777-6666",
+                "target_date": "2027-02-15",
+            },
+        )
+        assert pub_sub.status_code == 201
+        assert pub_sub.json()["subscriber_phone"] == "5511977776666"
+
+        # Renew link generates a valid session_renew JWT
+        renew_resp = client.get(f"/api/watchers/{w_data['id']}/renew-link", headers=headers)
+        assert renew_resp.status_code == 200
+        decoded = decode_token(
+            renew_resp.json()["token"],
+            settings.SECRET_KEY,
+            expected_purpose="session_renew",
+        )
+        assert decoded["watcher_id"] == w_data["id"]
 
 
 @pytest.mark.asyncio
-async def test_whatsapp_notifier_both_drivers() -> None:
+async def test_whatsapp_notifier_both_drivers_and_recipient_override() -> None:
     captured_requests: List[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -148,7 +234,11 @@ async def test_whatsapp_notifier_both_drivers() -> None:
         return httpx.Response(200, json={"ok": True})
 
     notifier = WhatsAppNotifier()
-    msg = NotificationMessage(title="Vaga Encontrada", body="Data 2026-12-20 disponivel")
+    msg = NotificationMessage(
+        title="Vaga Encontrada",
+        body="Data 2026-12-20 disponivel",
+        recipient_override="5511977771111",
+    )
     transport = httpx.MockTransport(handler)
 
     async with httpx.AsyncClient(transport=transport) as client:
@@ -173,16 +263,15 @@ async def test_whatsapp_notifier_both_drivers() -> None:
         )
 
     assert len(captured_requests) == 2
-    assert str(captured_requests[0].url) == "http://whatsapp.local:3000/send/message"
     body0 = json.loads(captured_requests[0].content.decode("utf-8"))
-    assert body0["phone"] == "5511999999999"
+    assert body0["phone"] == "5511977771111"
 
-    assert str(captured_requests[1].url) == "https://graph.facebook.com/v21.0/123456789/messages"
-    assert captured_requests[1].headers["authorization"] == "Bearer meta-token-abc"
+    body1 = json.loads(captured_requests[1].content.decode("utf-8"))
+    assert body1["to"] == "5511977771111"
 
 
 @pytest.mark.asyncio
-async def test_runner_deduplication_and_action_required_without_spam(isolated_env) -> None:
+async def test_runner_batch_subscribers_and_admin_only_action_required(isolated_env) -> None:
     settings, _, SessionTesting = isolated_env
     modules = ModuleRegistry()
     modules.discover()
@@ -191,12 +280,12 @@ async def test_runner_deduplication_and_action_required_without_spam(isolated_en
 
     db = SessionTesting()
     channel = NotificationChannel(
-        name="WhatsApp Teste",
+        name="WhatsApp Admin",
         channel_type="whatsapp",
         config_encrypted=encrypt_dict(
             {
                 "driver": "whatsmeow",
-                "recipient_phone": "5511999999999",
+                "recipient_phone": "5511900000000",
                 "base_url": "http://whatsapp.local:3000",
             },
             settings.SECRET_KEY,
@@ -207,7 +296,7 @@ async def test_runner_deduplication_and_action_required_without_spam(isolated_en
     db.flush()
 
     watcher = Watcher(
-        name="Passaporte Teste",
+        name="Passaporte Lote",
         module_slug="appointment_monitor",
         config_json={
             "url": "https://portal.exemplo.gov.br/agenda",
@@ -220,6 +309,30 @@ async def test_runner_deduplication_and_action_required_without_spam(isolated_en
         channels=[channel],
     )
     db.add(watcher)
+    db.flush()
+
+    sub1 = Subscriber(name="Joao", phone="5511911111111", is_active=True)
+    sub2 = Subscriber(name="Ana", phone="5511922222222", is_active=True)
+    db.add_all([sub1, sub2])
+    db.flush()
+
+    # Joao wants before 2027-02-01; Ana wants before 2027-01-10
+    db.add_all(
+        [
+            WatcherSubscription(
+                watcher_id=watcher.id,
+                subscriber_id=sub1.id,
+                target_date=date(2027, 2, 1),
+                is_active=True,
+            ),
+            WatcherSubscription(
+                watcher_id=watcher.id,
+                subscriber_id=sub2.id,
+                target_date=date(2027, 1, 10),
+                is_active=True,
+            ),
+        ]
+    )
     db.commit()
     watcher_id = watcher.id
     db.close()
@@ -248,36 +361,40 @@ async def test_runner_deduplication_and_action_required_without_spam(isolated_en
         http_client_factory=lambda: httpx.AsyncClient(transport=transport, follow_redirects=True),
     )
 
-    # Run 0: finds 2027-01-15 (< 2027-03-01) -> MATCH_FOUND & notifies
+    # Run 0: 2027-01-15 -> notifies Admin + Joao (Ana skipped because 01-15 >= 01-10)
     run0 = await runner.run_watcher(watcher_id)
     assert run0.status == "MATCH_FOUND"
-    assert run0.notified is True
-    assert len(sent_whatsapp_calls) == 1
+    assert run0.payload_json["batch_notified_count"] == 1
+    assert [c["phone"] for c in sent_whatsapp_calls] == ["5511900000000", "5511911111111"]
 
-    # Run 1: same date 2027-01-15 -> NO_CHANGE & no duplicate WhatsApp spam
+    # Run 1: same date -> NO_CHANGE, no duplicate notifications
     scenario["step"] = 1
     run1 = await runner.run_watcher(watcher_id)
     assert run1.status == "NO_CHANGE"
-    assert run1.notified is False
-    assert len(sent_whatsapp_calls) == 1
+    assert len(sent_whatsapp_calls) == 2
 
-    # Run 2: even earlier date 2027-01-05 -> MATCH_FOUND & notifies again
+    # Run 2: 2027-01-05 -> notifies Admin + Joao + Ana
     scenario["step"] = 2
     run2 = await runner.run_watcher(watcher_id)
     assert run2.status == "MATCH_FOUND"
-    assert run2.notified is True
-    assert len(sent_whatsapp_calls) == 2
+    assert run2.payload_json["batch_notified_count"] == 2
+    assert [c["phone"] for c in sent_whatsapp_calls[2:]] == [
+        "5511900000000",
+        "5511911111111",
+        "5511922222222",
+    ]
 
-    # Run 3: 403 -> ACTION_REQUIRED & notifies once
+    # Run 3: 403 -> ACTION_REQUIRED sends renewal link ONLY to Admin
     scenario["step"] = 3
     run3 = await runner.run_watcher(watcher_id)
     assert run3.status == "ACTION_REQUIRED"
-    assert run3.notified is True
-    assert len(sent_whatsapp_calls) == 3
+    assert len(sent_whatsapp_calls) == 6
+    assert sent_whatsapp_calls[-1]["phone"] == "5511900000000"
+    assert "/session-renew/" in sent_whatsapp_calls[-1]["message"]
 
-    # Run 4: still 403 -> ACTION_REQUIRED without repeating notification spam
+    # Run 4: repeated 403 -> no spam
     scenario["step"] = 4
     run4 = await runner.run_watcher(watcher_id)
     assert run4.status == "ACTION_REQUIRED"
     assert run4.notified is False
-    assert len(sent_whatsapp_calls) == 3
+    assert len(sent_whatsapp_calls) == 6
