@@ -23,3 +23,13 @@ Plataforma pessoal de auto checagem recorrente em sites (passaporte, entrevista 
 - Alerta de orçamento (AWS Budgets) de US$ 1,00 para `santanadanielferreira@gmail.com` com Budget Action para parar a instância EC2 automaticamente caso o limite seja atingido.
 - Evitar Fargate (sem camada gratuita permanente) e evitar IPv4 público extra em RDS (custo mensal adicional de IPv4 público).
 - Caminho pós-12 meses (Always Free): migrar Front-end para S3 + CloudFront e rotinas de checagem para AWS Lambda (Container Image) + EventBridge Scheduler.
+
+## Ambiente AWS Provisionado (sa-east-1)
+- **Conta AWS:** `188031664709` (`sa-east-1`)
+- **Instância EC2 (`t3.micro`):** `i-0b4c52882066a4b65` (IP público: `15.229.23.117`)
+- **Security Group:** `sg-020941e7342d46ff9` (`auto-notifier-sg`, porta 80 aberta, porta 22 fechada)
+- **URL do Painel:** `http://15.229.23.117/`
+- **Role OIDC GitHub Actions:** `arn:aws:iam::188031664709:role/github-actions-auto-notifier-deploy`
+- **Workflow manual:** `.github/workflows/deploy-aws.yml` (`workflow_dispatch`)
+- **AWS Budget:** `auto-notifier-zero-cost-alert` (limite US$ 1,00/mês, Action `736651a2-9168-4dc5-a887-3f2e86a5d446` para parar `i-0b4c52882066a4b65` ao atingir 100%)
+- **Pareamento WhatsApp (`whatsmeow`, porta 3000 interna):** usar port-forwarding via AWS SSM (`aws ssm start-session --region sa-east-1 --target i-0b4c52882066a4b65 --document-name AWS-StartPortForwardingSession --parameters '{"portNumber":["3000"],"localPortNumber":["3000"]}'`) e ler a senha `WA_BASIC_AUTH` em `/opt/auto_notifier/.env`.
