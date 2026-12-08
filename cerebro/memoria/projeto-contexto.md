@@ -30,7 +30,7 @@ Plataforma pessoal de auto checagem recorrente em sites (passaporte, entrevista 
 - **Conta AWS:** `188031664709` (`sa-east-1`)
 - **Instância EC2 (`t3.micro`):** `i-0b4c52882066a4b65` (IP público: `15.229.23.117`)
 - **Security Group:** `sg-020941e7342d46ff9` (`auto-notifier-sg`, porta 80 aberta, porta 22 fechada)
-- **URL do Painel:** `http://15.229.23.117/`
+- **URL do Painel:** `http://15-229-23-117.sslip.io/` (IP direto: `15.229.23.117`)
 - **Role OIDC GitHub Actions:** `arn:aws:iam::188031664709:role/github-actions-auto-notifier-deploy`
 - **Workflow manual:** `.github/workflows/deploy-aws.yml` (`workflow_dispatch`)
 - **AWS Budget:** `auto-notifier-zero-cost-alert` (limite US$ 1,00/mês, Action `736651a2-9168-4dc5-a887-3f2e86a5d446` para parar `i-0b4c52882066a4b65` ao atingir 100%)

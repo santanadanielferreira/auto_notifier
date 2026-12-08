@@ -45,8 +45,9 @@ from app.api.schemas import (
 )
 from app.core.auth import (
     create_access_token,
-    create_session_renew_token,
+    create_short_renew_code,
     require_admin,
+    resolve_short_renew_code,
     verify_credentials,
 )
 from app.core.config import Settings, get_settings
@@ -212,6 +213,15 @@ def login(payload: LoginRequest, settings: Settings = Depends(get_settings)) -> 
 @router.get("/auth/me")
 def me(admin: Dict[str, Any] = Depends(require_admin)) -> Dict[str, str]:
     return {"username": str(admin.get("sub", "admin"))}
+
+
+@router.get("/public/renew-code/{code}")
+def resolve_renew_code(code: str) -> Dict[str, Any]:
+    try:
+        watcher_id, token = resolve_short_renew_code(code)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return {"watcher_id": watcher_id, "token": token}
 
 
 @router.get("/public/watchers/{watcher_id}", response_model=PublicWatcherInfo)
@@ -494,8 +504,8 @@ def get_watcher_renew_link(
     if watcher is None:
         raise HTTPException(status_code=404, detail="Watcher nao encontrado.")
 
-    token = create_session_renew_token(watcher_id, settings.SECRET_KEY, expires_minutes=30)
-    url = f"{settings.PUBLIC_BASE_URL.rstrip('/')}/session-renew/{watcher_id}?token={token}"
+    code, token = create_short_renew_code(watcher_id, settings.SECRET_KEY, expires_minutes=30)
+    url = f"{settings.PUBLIC_BASE_URL.rstrip('/')}/r/{code}"
     return RenewLinkOut(url=url, token=token)
 
 

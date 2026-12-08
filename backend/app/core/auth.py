@@ -93,6 +93,38 @@ def create_session_renew_token(
     )
 
 
+_RENEW_CODES: Dict[str, tuple[int, str, float]] = {}
+
+
+def create_short_renew_code(
+    watcher_id: int,
+    secret_key: str,
+    expires_minutes: int = 30,
+) -> tuple[str, str]:
+    """Gera codigo curto alfanumerico mapeado para um token temporario de renovacao."""
+    now = time.time()
+    expired = [k for k, (_, _, exp) in _RENEW_CODES.items() if exp < now]
+    for k in expired:
+        _RENEW_CODES.pop(k, None)
+
+    token = create_session_renew_token(watcher_id, secret_key, expires_minutes=expires_minutes)
+    code = secrets.token_hex(8)
+    _RENEW_CODES[code] = (watcher_id, token, now + max(1, expires_minutes) * 60)
+    return code, token
+
+
+def resolve_short_renew_code(code: str) -> tuple[int, str]:
+    """Resolve um codigo curto para (watcher_id, jwt_token) se valido e nao expirado."""
+    entry = _RENEW_CODES.get(code)
+    if entry is None:
+        raise KeyError("Codigo de renovacao nao encontrado.")
+    watcher_id, token, exp = entry
+    if exp < time.time():
+        _RENEW_CODES.pop(code, None)
+        raise KeyError("Codigo de renovacao expirado.")
+    return watcher_id, token
+
+
 def verify_credentials(username: str, password: str, settings: Settings) -> bool:
     u_ok = secrets.compare_digest(username, settings.ADMIN_USERNAME)
     p_ok = secrets.compare_digest(password, settings.ADMIN_PASSWORD)

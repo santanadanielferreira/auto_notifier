@@ -9,7 +9,7 @@ import httpx
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.core.auth import create_session_renew_token
+from app.core.auth import create_short_renew_code
 from app.core.config import Settings, get_settings
 from app.core.crypto import decrypt_dict
 from app.db.models import CheckRun, Watcher, WatcherSubscription
@@ -85,19 +85,16 @@ class CheckRunner:
                         result.status == CheckStatus.ACTION_REQUIRED
                         and previous_status != CheckStatus.ACTION_REQUIRED.value
                     ):
-                        renew_token = create_session_renew_token(
+                        renew_code, _ = create_short_renew_code(
                             watcher.id,
                             self._settings.SECRET_KEY,
                             expires_minutes=30,
                         )
-                        renew_url = (
-                            f"{self._settings.PUBLIC_BASE_URL.rstrip('/')}"
-                            f"/session-renew/{watcher.id}?token={renew_token}"
-                        )
+                        renew_url = f"{self._settings.PUBLIC_BASE_URL.rstrip('/')}/r/{renew_code}"
                         base_body = result.notification_body or result.summary
                         admin_result = result.model_copy(
                             update={
-                                "notification_body": f"{base_body}\n\nRenove a sessao aqui: {renew_url}"
+                                "notification_body": f"{base_body}\n\nRenove a sessao tocando no link abaixo:\n{renew_url}"
                             }
                         )
                         notified = await self._dispatch_notifications(watcher, admin_result, client)

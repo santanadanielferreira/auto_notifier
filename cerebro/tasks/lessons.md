@@ -12,3 +12,4 @@
 - **GitHub OIDC `sub` com IDs imutáveis**: o GitHub pode enviar `repo:<owner>@<owner_id>/<repo>@<repo_id>:ref:refs/heads/main` na claim `sub`; sempre incluir ou conferir o formato exato via CloudTrail na trust policy IAM.
 - **AWS SSM `AWS-RunShellScript` no Ubuntu**: roda em `/bin/sh` (`dash`), não `bash`; usar `set -eu` (sem `-o pipefail`).
 - **GOWA v8+ (`go-whatsapp-web-multidevice:latest`)**: exige criar o dispositivo via `POST /devices` (`{"device_id":"default"}`), passar o header `X-Device-Id: default` em `/app/login` e `/send/message`, e enviar Basic Auth (`WA_BASIC_AUTH`).
+- **Links clicáveis no WhatsApp mobile**: o WhatsApp no celular frequentemente quebra links com IP numérico puro ou query string longa (`?token=...`); usar domínio DNS (ex: `15-229-23-117.sslip.io`) e rota curta `/r/<codigo>`.

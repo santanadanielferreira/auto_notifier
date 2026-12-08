@@ -214,9 +214,14 @@ def test_auth_protection_secret_masking_and_public_signup(isolated_env, monkeypa
         assert pub_sub.status_code == 201
         assert pub_sub.json()["subscriber_phone"] == "5511977776666"
 
-        # Renew link generates a valid session_renew JWT
+        # Renew link generates a short /r/<code> URL and valid session_renew JWT
         renew_resp = client.get(f"/api/watchers/{w_data['id']}/renew-link", headers=headers)
         assert renew_resp.status_code == 200
+        assert "/r/" in renew_resp.json()["url"]
+        code = renew_resp.json()["url"].rsplit("/r/", 1)[-1]
+        resolved = client.get(f"/api/public/renew-code/{code}")
+        assert resolved.status_code == 200
+        assert resolved.json()["watcher_id"] == w_data["id"]
         decoded = decode_token(
             renew_resp.json()["token"],
             settings.SECRET_KEY,
@@ -390,13 +395,13 @@ async def test_runner_batch_subscribers_and_admin_only_action_required(isolated_
         "5511922222222",
     ]
 
-    # Run 3: 403 -> ACTION_REQUIRED sends renewal link ONLY to Admin
+    # Run 3: 403 -> ACTION_REQUIRED sends short /r/<code> renewal link ONLY to Admin
     scenario["step"] = 3
     run3 = await runner.run_watcher(watcher_id)
     assert run3.status == "ACTION_REQUIRED"
     assert len(sent_whatsapp_calls) == 6
     assert sent_whatsapp_calls[-1]["phone"] == "5511900000000"
-    assert "/session-renew/" in sent_whatsapp_calls[-1]["message"]
+    assert "/r/" in sent_whatsapp_calls[-1]["message"]
 
     # Run 4: repeated 403 -> no spam
     scenario["step"] = 4

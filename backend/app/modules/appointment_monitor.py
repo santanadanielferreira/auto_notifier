@@ -133,8 +133,8 @@ class AppointmentMonitorModule(BaseCheckModule):
                 notification_body=(
                     f"Local: {cfg.location_label}\n"
                     f"Data disponivel: {earliest_iso}\n"
-                    f"Sua data atual: {cfg.current_appointment_date.isoformat()}\n"
-                    f"Link: {cfg.url}"
+                    f"Sua data atual: {cfg.current_appointment_date.isoformat()}\n\n"
+                    f"Agendar agora:\n{cfg.url}"
                 ),
                 payload={"earliest_date": earliest_iso, "all_dates": [d.isoformat() for d in dates[:10]]},
             )

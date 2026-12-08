@@ -156,8 +156,8 @@ def evaluate_dates(
             notification_body=(
                 f"Posto: {post_label}\n"
                 f"Nova data disponivel: {br_earliest}\n"
-                f"Data de referencia: {br_target} ({days_saved} dias mais cedo)\n"
-                f"Agendar agora: {config.booking_url}"
+                f"Data de referencia: {br_target} ({days_saved} dias mais cedo)\n\n"
+                f"Agendar agora:\n{config.booking_url}"
             ),
             payload={
                 "earliest_date": earliest_iso,
