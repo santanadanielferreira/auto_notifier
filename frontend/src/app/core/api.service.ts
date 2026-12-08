@@ -98,6 +98,32 @@ export class ApiService {
     return this.http.post<{ status: string }>(`${this.baseUrl}/channels/${id}/test`, {});
   }
 
+  getWhatsappBridgeStatus(): Observable<{
+    connected: boolean;
+    device_id: string;
+    devices: unknown[];
+  }> {
+    return this.http.get<{
+      connected: boolean;
+      device_id: string;
+      devices: unknown[];
+    }>(`${this.baseUrl}/whatsapp/bridge/status`);
+  }
+
+  generateWhatsappQr(): Observable<{
+    already_connected: boolean;
+    device_id: string;
+    qr_data_url: string | null;
+    qr_duration: number;
+  }> {
+    return this.http.post<{
+      already_connected: boolean;
+      device_id: string;
+      qr_data_url: string | null;
+      qr_duration: number;
+    }>(`${this.baseUrl}/whatsapp/bridge/qr`, {});
+  }
+
   getRuns(watcherId?: number, limit = 50): Observable<CheckRun[]> {
     let params = new HttpParams().set('limit', limit);
     if (watcherId !== undefined) {

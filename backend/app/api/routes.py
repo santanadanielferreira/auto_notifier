@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 import httpx
 from apscheduler.triggers.cron import CronTrigger
@@ -719,6 +721,128 @@ def delete_watcher_subscription(
 
 
 # --- Channels & Runs ---
+
+
+def _gowa_auth(settings: Settings):
+    if ":" in settings.WA_BASIC_AUTH:
+        user, pwd = settings.WA_BASIC_AUTH.split(":", 1)
+        if user and pwd:
+            return (user, pwd)
+    return None
+
+
+@router.get("/whatsapp/bridge/status")
+async def get_whatsapp_bridge_status(
+    settings: Settings = Depends(get_settings),
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    base = settings.WA_BRIDGE_URL.rstrip("/")
+    auth = _gowa_auth(settings)
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            resp = await client.get(f"{base}/devices", auth=auth)
+            resp.raise_for_status()
+            data = resp.json()
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Bridge WhatsApp indisponivel em {base}: {exc}",
+        ) from exc
+
+    devices = data.get("results") if isinstance(data.get("results"), list) else []
+    connected = any(
+        bool(d.get("jid")) or d.get("state") == "logged_in" or bool(d.get("is_logged_in"))
+        for d in devices
+        if isinstance(d, dict)
+    )
+    return {
+        "connected": connected,
+        "device_id": settings.WA_DEVICE_ID,
+        "devices": devices,
+    }
+
+
+@router.post("/whatsapp/bridge/qr")
+async def generate_whatsapp_bridge_qr(
+    settings: Settings = Depends(get_settings),
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    base = settings.WA_BRIDGE_URL.rstrip("/")
+    auth = _gowa_auth(settings)
+    device_id = settings.WA_DEVICE_ID or "default"
+
+    try:
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            dev_resp = await client.get(f"{base}/devices", auth=auth)
+            dev_resp.raise_for_status()
+            dev_list = dev_resp.json().get("results")
+            devices = dev_list if isinstance(dev_list, list) else []
+
+            has_device = any(
+                isinstance(d, dict)
+                and (
+                    d.get("id") == device_id
+                    or d.get("device") == device_id
+                    or d.get("device_id") == device_id
+                )
+                for d in devices
+            )
+            if not has_device:
+                create_resp = await client.post(
+                    f"{base}/devices",
+                    json={"device_id": device_id},
+                    auth=auth,
+                )
+                if create_resp.status_code not in (200, 201, 409):
+                    create_resp.raise_for_status()
+
+            login_resp = await client.get(
+                f"{base}/app/login",
+                headers={"X-Device-Id": device_id},
+                auth=auth,
+            )
+            login_data = login_resp.json()
+            code = str(login_data.get("code", "")).upper()
+            message = str(login_data.get("message", "")).lower()
+            if code == "ALREADY_LOGGED_IN" or "already logged in" in message:
+                return {
+                    "already_connected": True,
+                    "device_id": device_id,
+                    "qr_data_url": None,
+                    "qr_duration": 0,
+                }
+            if login_resp.status_code >= 400:
+                raise HTTPException(
+                    status_code=502,
+                    detail=login_data.get("message") or f"Erro GOWA HTTP {login_resp.status_code}",
+                )
+
+            results = login_data.get("results") if isinstance(login_data.get("results"), dict) else login_data
+            qr_link = results.get("qr_link")
+            qr_duration = int(results.get("qr_duration") or 30)
+            if not qr_link:
+                raise HTTPException(status_code=502, detail="GOWA nao retornou qr_link.")
+
+            parsed = urlparse(str(qr_link))
+            qr_path = parsed.path or f"/{str(qr_link).lstrip('/')}"
+            if parsed.query:
+                qr_path = f"{qr_path}?{parsed.query}"
+            img_resp = await client.get(f"{base}{qr_path}", auth=auth)
+            img_resp.raise_for_status()
+            b64_png = base64.b64encode(img_resp.content).decode("ascii")
+            return {
+                "already_connected": False,
+                "device_id": device_id,
+                "qr_data_url": f"data:image/png;base64,{b64_png}",
+                "qr_duration": qr_duration,
+            }
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Falha ao gerar QR Code na bridge WhatsApp: {exc}",
+        ) from exc
 
 
 @router.get("/channels", response_model=List[ChannelOut])

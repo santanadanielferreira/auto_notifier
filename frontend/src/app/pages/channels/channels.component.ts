@@ -24,6 +24,42 @@ import { DynamicSchemaFormComponent } from '../../shared/dynamic-schema-form/dyn
       <div class="alert alert-success">{{ feedback() }}</div>
     }
 
+    <div class="card qr-card">
+      <div class="qr-header">
+        <div>
+          <h3>Conectar WhatsApp Local (QR Code)</h3>
+          <p class="qr-sub">
+            1. Gere o QR Code abaixo e leia pelo seu WhatsApp (Aparelhos conectados).
+            2. Depois cadastre o canal abaixo informando apenas o Numero Destino (Basic Auth ja e preenchido automaticamente pelo servidor).
+          </p>
+        </div>
+        <span class="badge" [ngClass]="bridgeConnected() ? 'badge-match' : 'badge-action'">
+          {{ bridgeConnected() ? 'Conectado' : 'Aguardando pareamento' }}
+        </span>
+      </div>
+
+      <div class="qr-actions">
+        <button
+          type="button"
+          class="btn btn-primary btn-sm"
+          [disabled]="loadingQr()"
+          (click)="generateQr()"
+        >
+          {{ loadingQr() ? 'Gerando QR...' : 'Gerar QR Code' }}
+        </button>
+        <button type="button" class="btn btn-sm" (click)="checkBridgeStatus()">
+          Atualizar Status
+        </button>
+      </div>
+
+      @if (qrDataUrl()) {
+        <div class="qr-preview">
+          <img [src]="qrDataUrl()" alt="QR Code WhatsApp" class="qr-img" />
+          <small>Validade aproximada: {{ qrDuration() }}s. Clique em "Atualizar Status" apos escanear.</small>
+        </div>
+      }
+    </div>
+
     <div class="layout">
       <div class="card">
         <h3>{{ editingId() ? 'Editar Canal' : 'Novo Canal' }}</h3>
@@ -133,10 +169,44 @@ import { DynamicSchemaFormComponent } from '../../shared/dynamic-schema-form/dyn
         }
       }
       .ch-actions,
-      .actions {
+      .actions,
+      .qr-actions {
         display: flex;
         gap: 0.5rem;
         flex-wrap: wrap;
+      }
+      .qr-card {
+        margin-bottom: 1.25rem;
+      }
+      .qr-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 1rem;
+        margin-bottom: 0.75rem;
+        h3 {
+          margin: 0;
+        }
+      }
+      .qr-sub {
+        margin: 0.25rem 0 0;
+        color: var(--text-muted);
+        font-size: 0.85rem;
+      }
+      .qr-preview {
+        margin-top: 1rem;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 0.5rem;
+      }
+      .qr-img {
+        width: 240px;
+        height: 240px;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        background: #fff;
+        padding: 0.4rem;
       }
       @media (max-width: 860px) {
         .layout {
@@ -156,6 +226,10 @@ export class ChannelsComponent implements OnInit {
   editingId = signal<number | null>(null);
   saving = signal(false);
   testingId = signal<number | null>(null);
+  bridgeConnected = signal(false);
+  loadingQr = signal(false);
+  qrDataUrl = signal<string | null>(null);
+  qrDuration = signal(30);
   error = signal('');
   feedback = signal('');
 
@@ -177,6 +251,44 @@ export class ChannelsComponent implements OnInit {
       },
     });
     this.loadChannels();
+    this.checkBridgeStatus();
+  }
+
+  checkBridgeStatus(): void {
+    this.api.getWhatsappBridgeStatus().subscribe({
+      next: (st) => {
+        this.bridgeConnected.set(st.connected);
+        if (st.connected) {
+          this.qrDataUrl.set(null);
+        }
+      },
+      error: () => {
+        this.bridgeConnected.set(false);
+      },
+    });
+  }
+
+  generateQr(): void {
+    this.loadingQr.set(true);
+    this.error.set('');
+    this.feedback.set('');
+    this.api.generateWhatsappQr().subscribe({
+      next: (res) => {
+        this.loadingQr.set(false);
+        if (res.already_connected) {
+          this.bridgeConnected.set(true);
+          this.qrDataUrl.set(null);
+          this.feedback.set('WhatsApp local ja esta conectado!');
+        } else {
+          this.qrDataUrl.set(res.qr_data_url);
+          this.qrDuration.set(res.qr_duration);
+        }
+      },
+      error: (err) => {
+        this.loadingQr.set(false);
+        this.error.set(err?.error?.detail ?? 'Erro ao gerar QR Code.');
+      },
+    });
   }
 
   loadChannels(): void {

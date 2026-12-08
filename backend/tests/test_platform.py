@@ -226,7 +226,11 @@ def test_auth_protection_secret_masking_and_public_signup(isolated_env, monkeypa
 
 
 @pytest.mark.asyncio
-async def test_whatsapp_notifier_both_drivers_and_recipient_override() -> None:
+async def test_whatsapp_notifier_both_drivers_and_recipient_override(monkeypatch) -> None:
+    monkeypatch.setattr(
+        "app.notifiers.whatsapp.get_settings",
+        lambda: Settings(WA_BASIC_AUTH="admin:env-pass"),
+    )
     captured_requests: List[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -263,6 +267,8 @@ async def test_whatsapp_notifier_both_drivers_and_recipient_override() -> None:
         )
 
     assert len(captured_requests) == 2
+    assert captured_requests[0].headers["x-device-id"] == "default"
+    assert "authorization" in captured_requests[0].headers
     body0 = json.loads(captured_requests[0].content.decode("utf-8"))
     assert body0["phone"] == "5511977771111"
 

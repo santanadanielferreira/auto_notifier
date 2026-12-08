@@ -1,11 +1,26 @@
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Literal, Optional, Tuple
 
 import httpx
 from pydantic import BaseModel, Field, model_validator
 
+from app.core.config import get_settings
 from app.notifiers.base import BaseNotifier, NotificationMessage, NotifierManifest
+
+
+def resolve_whatsmeow_auth(
+    user: Optional[str],
+    password: Optional[str],
+    env_basic_auth: str = "",
+) -> Optional[Tuple[str, str]]:
+    if user and password:
+        return (user, password)
+    if ":" in env_basic_auth:
+        u, p = env_basic_auth.split(":", 1)
+        if u and p:
+            return (u, p)
+    return None
 
 
 class WhatsAppConfig(BaseModel):
@@ -24,15 +39,20 @@ class WhatsAppConfig(BaseModel):
         title="URL da Bridge (whatsmeow)",
         description="Endereco HTTP do container go-whatsapp-web-multidevice",
     )
+    device_id: str = Field(
+        default="default",
+        title="Device ID (whatsmeow)",
+        description="Identificador do dispositivo na bridge GOWA (padrao: default)",
+    )
     basic_auth_user: Optional[str] = Field(
         default=None,
         title="Usuario Basic Auth (opcional)",
-        description="Usuario caso a bridge whatsmeow tenha autenticacao",
+        description="Se vazio, usa automaticamente WA_BASIC_AUTH configurado no servidor",
     )
     basic_auth_password: Optional[str] = Field(
         default=None,
         title="Senha Basic Auth (opcional)",
-        description="Senha da bridge whatsmeow",
+        description="Se vazio, usa automaticamente WA_BASIC_AUTH configurado no servidor",
         json_schema_extra={"format": "password"},
     )
     meta_phone_number_id: Optional[str] = Field(
@@ -102,14 +122,15 @@ class WhatsAppNotifier(BaseNotifier):
         client: httpx.AsyncClient,
     ) -> None:
         url = f"{cfg.base_url.rstrip('/')}/send/message"
-        auth = None
-        if cfg.basic_auth_user and cfg.basic_auth_password:
-            auth = (cfg.basic_auth_user, cfg.basic_auth_password)
+        env_auth = get_settings().WA_BASIC_AUTH
+        auth = resolve_whatsmeow_auth(cfg.basic_auth_user, cfg.basic_auth_password, env_auth)
+        headers = {"X-Device-Id": cfg.device_id or "default"}
 
         response = await client.post(
             url,
             json={"phone": phone, "message": text},
             auth=auth,
+            headers=headers,
         )
         response.raise_for_status()
 

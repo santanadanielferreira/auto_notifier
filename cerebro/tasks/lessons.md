@@ -11,3 +11,4 @@
 - **Playwright em `python:3.12-slim`**: o driver Node embutido do Playwright exige `libatomic1` instalado via `apt-get` antes de rodar `playwright install chromium --with-deps`.
 - **GitHub OIDC `sub` com IDs imutáveis**: o GitHub pode enviar `repo:<owner>@<owner_id>/<repo>@<repo_id>:ref:refs/heads/main` na claim `sub`; sempre incluir ou conferir o formato exato via CloudTrail na trust policy IAM.
 - **AWS SSM `AWS-RunShellScript` no Ubuntu**: roda em `/bin/sh` (`dash`), não `bash`; usar `set -eu` (sem `-o pipefail`).
+- **GOWA v8+ (`go-whatsapp-web-multidevice:latest`)**: exige criar o dispositivo via `POST /devices` (`{"device_id":"default"}`), passar o header `X-Device-Id: default` em `/app/login` e `/send/message`, e enviar Basic Auth (`WA_BASIC_AUTH`).

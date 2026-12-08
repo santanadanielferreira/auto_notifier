@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     RUN_HISTORY_RETENTION: int = 100
     SCHEDULER_ENABLED: bool = True
     HTTP_TIMEOUT_SECONDS: float = 30.0
+    WA_BRIDGE_URL: str = "http://whatsapp:3000"
+    WA_BASIC_AUTH: str = ""
+    WA_DEVICE_ID: str = "default"
 
     @property
     def is_sqlite(self) -> bool:
