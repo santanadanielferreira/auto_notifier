@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 from datetime import date, datetime, timezone
 from typing import Callable, Optional
@@ -220,11 +221,18 @@ class CheckRunner:
 
         earliest_raw = result.payload.get("earliest_date")
         matched_post = str(result.payload.get("matched_post") or "").lower()
-        candidate_value = str(
+        raw_candidate = str(
             earliest_raw
+            or result.payload.get("incident_key")
+            or result.payload.get("line_status")
             or result.payload.get("lowest_value")
             or result.summary[:60]
         )
+        if len(raw_candidate) > 64:
+            digest = hashlib.sha1(raw_candidate.encode("utf-8")).hexdigest()[:16]
+            candidate_value = f"{raw_candidate[:46]}-{digest}"
+        else:
+            candidate_value = raw_candidate
 
         earliest_date_obj: Optional[date] = None
         if isinstance(earliest_raw, str):

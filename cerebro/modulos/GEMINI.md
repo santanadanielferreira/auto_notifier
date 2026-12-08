@@ -10,6 +10,7 @@ Documenta os contratos e especificações de cada módulo de checagem suportado 
 |---|---|---|
 | `contrato-modulo.md` | Guia rápido para criar e registrar um novo módulo na plataforma | ativo |
 | `backend/app/modules/pf_passaporte.py` | Módulo Playwright SINPA/PF com comparação de datas e detecção `ACTION_REQUIRED` | implementado |
+| `backend/app/modules/metro_sp.py` | Módulos Metrô SP (Linhas 1-Azul, 5-Lilás, 9-Esmeralda) via API Trilhos Agora | implementado |
 
 ## Quando abrir o quê
 - Vai criar um novo módulo (ex: Passaporte, Consulado, Passagens) → `contrato-modulo.md`

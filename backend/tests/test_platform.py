@@ -18,6 +18,7 @@ from app.db.base import Base
 from app.db.models import NotificationChannel, Subscriber, Watcher, WatcherSubscription
 from app.main import create_app
 from app.modules.base import CheckStatus
+from app.modules.metro_sp import MetroLineConfig, MetroLineState, evaluate_line_status
 from app.modules.pf_passaporte import (
     PfPassaporteConfig,
     PfPassaporteState,
@@ -59,7 +60,18 @@ def test_module_and_notifier_discovery_with_json_schema() -> None:
     modules.discover()
     mod_list = modules.list_modules()
     slugs = {m["slug"] for m in mod_list}
-    assert {"http_monitor", "appointment_monitor", "pf_passaporte"}.issubset(slugs)
+    assert {
+        "http_monitor",
+        "appointment_monitor",
+        "pf_passaporte",
+        "metro_linha_1_azul",
+        "metro_linha_5_lilas",
+        "metro_linha_9_esmeralda",
+    }.issubset(slugs)
+    colors_by_slug = {m["slug"]: m["accent_color"] for m in mod_list}
+    assert colors_by_slug["metro_linha_1_azul"] == "#005ba8"
+    assert colors_by_slug["metro_linha_5_lilas"] == "#9b3fa8"
+    assert colors_by_slug["metro_linha_9_esmeralda"] == "#39aa91"
     for mod in mod_list:
         assert "properties" in mod["config_schema"]
 
@@ -68,6 +80,47 @@ def test_module_and_notifier_discovery_with_json_schema() -> None:
     notif_list = notifiers.list_notifiers()
     types = {n["channel_type"] for n in notif_list}
     assert {"whatsapp", "webhook"}.issubset(types)
+
+
+def test_metro_sp_line_evaluation_transitions() -> None:
+    cfg = MetroLineConfig(ignore_closed_hours=True, notify_on_recovery=True)
+    line_normal = {
+        "linha": 1,
+        "rotulo": "Linha 1-Azul",
+        "cor": "#005ba8",
+        "status": "Operação Normal",
+        "descricao": "",
+        "operadora": "Metrô de São Paulo",
+    }
+    res0 = evaluate_line_status(line_normal, cfg, MetroLineState())
+    assert res0.status == CheckStatus.NO_CHANGE
+
+    line_slow = {
+        **line_normal,
+        "status": "Velocidade Reduzida",
+        "descricao": "Falha em equipamento de via na estacao Se.",
+    }
+    st0 = MetroLineState.model_validate(res0.new_state)
+    res1 = evaluate_line_status(line_slow, cfg, st0)
+    assert res1.status == CheckStatus.MATCH_FOUND
+    assert "Velocidade Reduzida" in res1.summary
+    assert "Trilhos Agora" in (res1.notification_body or "")
+
+    # Repeated same incident -> NO_CHANGE
+    st1 = MetroLineState.model_validate(res1.new_state)
+    res2 = evaluate_line_status(line_slow, cfg, st1)
+    assert res2.status == CheckStatus.NO_CHANGE
+
+    # Closed hours -> ignored
+    line_closed = {**line_normal, "status": "Operação Encerrada", "descricao": ""}
+    res3 = evaluate_line_status(line_closed, cfg, st1)
+    assert res3.status == CheckStatus.NO_CHANGE
+
+    # Recovery -> MATCH_FOUND
+    st3 = MetroLineState.model_validate(res3.new_state)
+    res4 = evaluate_line_status(line_normal, cfg, st3)
+    assert res4.status == CheckStatus.MATCH_FOUND
+    assert res4.payload.get("recovered") is True
 
 
 def test_pf_passaporte_date_evaluation_and_captcha_detection() -> None:
@@ -228,6 +281,20 @@ def test_auth_protection_secret_masking_and_public_signup(isolated_env, monkeypa
             expected_purpose="session_renew",
         )
         assert decoded["watcher_id"] == w_data["id"]
+
+        # Seed 3 Metro SP watchers and check public marketplace endpoint
+        seed_resp = client.post("/api/watchers/seed-metro", headers=headers)
+        assert seed_resp.status_code == 200
+        assert len(seed_resp.json()) == 3
+
+        mkt_resp = client.get("/api/public/marketplace")
+        assert mkt_resp.status_code == 200
+        mkt_slugs = {item["module_slug"] for item in mkt_resp.json()}
+        assert {
+            "metro_linha_1_azul",
+            "metro_linha_5_lilas",
+            "metro_linha_9_esmeralda",
+        }.issubset(mkt_slugs)
 
 
 @pytest.mark.asyncio

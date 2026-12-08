@@ -78,7 +78,7 @@ export class LoginComponent {
     this.auth.login(this.username.trim(), this.password).subscribe({
       next: () => {
         this.loading.set(false);
-        this.router.navigate(['/']);
+        this.router.navigate(['/admin']);
       },
       error: (err) => {
         this.loading.set(false);

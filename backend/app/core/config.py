@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     WA_BRIDGE_URL: str = "http://whatsapp:3000"
     WA_BASIC_AUTH: str = ""
     WA_DEVICE_ID: str = "default"
+    TRILHOS_AGORA_API_KEY: str = ""
 
     @property
     def is_sqlite(self) -> bool:

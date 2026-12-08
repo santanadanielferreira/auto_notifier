@@ -27,6 +27,7 @@ class ModuleManifest(BaseModel):
     name: str
     description: str
     category: str = "general"
+    accent_color: str = "#2563eb"
     execution_mode: ExecutionMode = ExecutionMode.HTTP
     default_interval_minutes: int = 60
     requires_auth_session: bool = False

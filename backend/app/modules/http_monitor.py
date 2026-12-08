@@ -68,6 +68,7 @@ class HttpMonitorModule(BaseCheckModule):
         name="Monitor HTTP (Texto ou Preco)",
         description="Consulta URLs HTTP e alerta quando encontra palavra-chave ou valor abaixo do limite.",
         category="geral",
+        accent_color="#0f766e",
         execution_mode=ExecutionMode.HTTP,
         default_interval_minutes=60,
         requires_auth_session=False,

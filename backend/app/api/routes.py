@@ -27,6 +27,7 @@ from app.api.schemas import (
     ChannelUpdate,
     CheckRunOut,
     LoginRequest,
+    MarketplaceItemOut,
     ModuleDescriptorOut,
     NotifierDescriptorOut,
     PublicSubscribeRequest,
@@ -224,17 +225,51 @@ def resolve_renew_code(code: str) -> Dict[str, Any]:
     return {"watcher_id": watcher_id, "token": token}
 
 
+def _to_public_info(watcher: Watcher) -> PublicWatcherInfo:
+    try:
+        mod = module_registry.get(watcher.module_slug)
+        mod_name = mod.manifest.name
+        desc = mod.manifest.description
+        cat = mod.manifest.category
+        color = mod.manifest.accent_color
+    except KeyError:
+        mod_name = watcher.module_slug
+        desc = ""
+        cat = "general"
+        color = "#2563eb"
+
+    return PublicWatcherInfo(
+        id=watcher.id,
+        name=watcher.name,
+        module_slug=watcher.module_slug,
+        module_name=mod_name,
+        description=desc,
+        category=cat,
+        accent_color=color,
+        status=watcher.status,
+        last_summary=watcher.last_summary,
+        last_run_at=watcher.last_run_at,
+        subscriptions_count=len(watcher.subscriptions),
+        allow_public_signup=watcher.allow_public_signup,
+    )
+
+
+@router.get("/public/marketplace", response_model=List[MarketplaceItemOut])
+def get_public_marketplace(db: Session = Depends(get_db)) -> List[MarketplaceItemOut]:
+    watchers = db.scalars(
+        select(Watcher)
+        .where(Watcher.is_active.is_(True), Watcher.allow_public_signup.is_(True))
+        .order_by(Watcher.id.asc())
+    ).all()
+    return [MarketplaceItemOut(**_to_public_info(w).model_dump()) for w in watchers]
+
+
 @router.get("/public/watchers/{watcher_id}", response_model=PublicWatcherInfo)
 def get_public_watcher_info(watcher_id: int, db: Session = Depends(get_db)) -> PublicWatcherInfo:
     watcher = db.get(Watcher, watcher_id)
     if watcher is None or not watcher.allow_public_signup:
         raise HTTPException(status_code=404, detail="Inscricao publica nao disponivel para este monitoramento.")
-    return PublicWatcherInfo(
-        id=watcher.id,
-        name=watcher.name,
-        module_slug=watcher.module_slug,
-        allow_public_signup=watcher.allow_public_signup,
-    )
+    return _to_public_info(watcher)
 
 
 @router.post("/public/watchers/{watcher_id}/subscribe", response_model=WatcherSubscriptionOut, status_code=status.HTTP_201_CREATED)
@@ -360,6 +395,60 @@ def create_watcher(
         scheduler.sync_watcher(watcher)
 
     return _watcher_to_out(watcher, request)
+
+
+@router.post("/watchers/seed-metro", response_model=List[WatcherOut])
+def seed_metro_watchers(
+    request: Request,
+    db: Session = Depends(get_db),
+    _admin: Dict[str, Any] = Depends(require_admin),
+) -> List[WatcherOut]:
+    """Cria idempotentemente os 3 watchers do Metro SP (Azul, Lilas, Esmeralda) para o Marketplace."""
+    metro_slugs = [
+        "metro_linha_1_azul",
+        "metro_linha_5_lilas",
+        "metro_linha_9_esmeralda",
+    ]
+    active_channels = list(
+        db.scalars(select(NotificationChannel).where(NotificationChannel.is_active.is_(True))).all()
+    )
+    existing_by_slug = {
+        w.module_slug: w
+        for w in db.scalars(select(Watcher).where(Watcher.module_slug.in_(metro_slugs))).all()
+    }
+
+    scheduler = getattr(request.app.state, "scheduler", None)
+    result_watchers: List[Watcher] = []
+    for slug in metro_slugs:
+        if slug in existing_by_slug:
+            w = existing_by_slug[slug]
+            if not w.allow_public_signup:
+                w.allow_public_signup = True
+                db.commit()
+                db.refresh(w)
+            result_watchers.append(w)
+            continue
+
+        mod = module_registry.get(slug)
+        cfg = mod.config_model.model_validate({})
+        w = Watcher(
+            name=mod.manifest.name,
+            module_slug=slug,
+            config_json=cfg.model_dump(mode="json"),
+            schedule_type="interval",
+            schedule_value=str(mod.manifest.default_interval_minutes),
+            is_active=True,
+            allow_public_signup=True,
+            channels=active_channels,
+        )
+        db.add(w)
+        db.commit()
+        db.refresh(w)
+        if scheduler:
+            scheduler.sync_watcher(w)
+        result_watchers.append(w)
+
+    return [_watcher_to_out(w, request) for w in result_watchers]
 
 
 @router.get("/watchers/{watcher_id}", response_model=WatcherOut)

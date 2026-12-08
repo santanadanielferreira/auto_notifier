@@ -68,6 +68,7 @@ class AppointmentMonitorModule(BaseCheckModule):
         name="Monitor de Agendamento (Passaporte / Consulado)",
         description="Compara datas disponiveis contra sua data atual e alerta somente quando surgir vaga mais proxima.",
         category="agendamentos",
+        accent_color="#4338ca",
         execution_mode=ExecutionMode.HTTP,
         default_interval_minutes=120,
         requires_auth_session=True,

@@ -16,7 +16,7 @@ import { DynamicSchemaFormComponent } from '../../shared/dynamic-schema-form/dyn
         <h1>{{ isEdit() ? 'Editar Watcher' : 'Novo Watcher' }}</h1>
         <p>Escolha o modulo, preencha os parametros e vincule os canais de alerta.</p>
       </div>
-      <a routerLink="/" class="btn">Voltar</a>
+      <a routerLink="/admin" class="btn">Voltar</a>
     </div>
 
     @if (error()) {
@@ -357,7 +357,7 @@ export class WatcherFormComponent implements OnInit {
     req$.subscribe({
       next: () => {
         this.saving.set(false);
-        this.router.navigate(['/']);
+        this.router.navigate(['/admin']);
       },
       error: (err) => {
         this.saving.set(false);

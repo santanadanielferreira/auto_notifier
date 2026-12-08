@@ -14,7 +14,12 @@ import { ModuleDescriptor, Watcher } from '../../core/models';
         <h1>Monitoramentos</h1>
         <p>Gerencie os sites monitorados, execute checagens manuais e acompanhe o status.</p>
       </div>
-      <a routerLink="/watchers/new" class="btn btn-primary">+ Novo Watcher</a>
+      <div class="header-actions">
+        <button type="button" class="btn" [disabled]="seeding()" (click)="seedMetro()">
+          {{ seeding() ? 'Criando Linhas...' : '+ Linhas Metro SP' }}
+        </button>
+        <a routerLink="/watchers/new" class="btn btn-primary">+ Novo Watcher</a>
+      </div>
     </div>
 
     @if (error()) {
@@ -107,6 +112,11 @@ import { ModuleDescriptor, Watcher } from '../../core/models';
   `,
   styles: [
     `
+      .header-actions {
+        display: flex;
+        gap: 0.6rem;
+        flex-wrap: wrap;
+      }
       .grid {
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
@@ -198,6 +208,7 @@ export class DashboardComponent implements OnInit {
   watchers = signal<Watcher[]>([]);
   modules = signal<Record<string, ModuleDescriptor>>({});
   loading = signal(true);
+  seeding = signal(false);
   runningId = signal<number | null>(null);
   error = signal('');
   feedback = signal('');
@@ -263,6 +274,25 @@ export class DashboardComponent implements OnInit {
       default:
         return 'badge-idle';
     }
+  }
+
+  seedMetro(): void {
+    this.seeding.set(true);
+    this.error.set('');
+    this.feedback.set('');
+    this.api.seedMetroWatchers().subscribe({
+      next: (created) => {
+        this.seeding.set(false);
+        this.feedback.set(
+          `${created.length} linhas do Metro SP configuradas e publicadas no Marketplace.`
+        );
+        this.loadData();
+      },
+      error: (err) => {
+        this.seeding.set(false);
+        this.error.set(err?.error?.detail ?? 'Erro ao criar watchers do Metro SP.');
+      },
+    });
   }
 
   toggle(w: Watcher): void {

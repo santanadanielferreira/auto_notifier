@@ -20,6 +20,7 @@ export interface ModuleDescriptor {
   name: string;
   description: string;
   category: string;
+  accent_color: string;
   execution_mode: 'http' | 'browser';
   default_interval_minutes: number;
   requires_auth_session: boolean;
@@ -117,5 +118,15 @@ export interface PublicWatcherInfo {
   id: number;
   name: string;
   module_slug: string;
+  module_name: string;
+  description: string;
+  category: string;
+  accent_color: string;
+  status: string;
+  last_summary: string | null;
+  last_run_at: string | null;
+  subscriptions_count: number;
   allow_public_signup: boolean;
 }
+
+export type MarketplaceItem = PublicWatcherInfo;

@@ -193,6 +193,7 @@ class PfPassaporteModule(BaseCheckModule):
         name="Passaporte PF (SINPA)",
         description="Consulta vagas de agendamento de passaporte na Policia Federal usando sessao autenticada e notifica quando surge data mais proxima.",
         category="agendamentos",
+        accent_color="#1d4ed8",
         execution_mode=ExecutionMode.BROWSER,
         default_interval_minutes=60,
         requires_auth_session=True,

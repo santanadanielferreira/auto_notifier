@@ -3,6 +3,7 @@ import { HttpClient, HttpParams } from '@angular/common/http';
 import { Observable } from 'rxjs';
 import {
   CheckRun,
+  MarketplaceItem,
   ModuleDescriptor,
   NotificationChannel,
   NotifierDescriptor,
@@ -174,6 +175,14 @@ export class ApiService {
     return this.http.delete<void>(
       `${this.baseUrl}/watchers/${watcherId}/subscriptions/${subscriptionId}`
     );
+  }
+
+  getPublicMarketplace(): Observable<MarketplaceItem[]> {
+    return this.http.get<MarketplaceItem[]>(`${this.baseUrl}/public/marketplace`);
+  }
+
+  seedMetroWatchers(): Observable<Watcher[]> {
+    return this.http.post<Watcher[]>(`${this.baseUrl}/watchers/seed-metro`, {});
   }
 
   getPublicWatcherInfo(watcherId: number): Observable<PublicWatcherInfo> {

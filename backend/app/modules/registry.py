@@ -21,11 +21,13 @@ class ModuleRegistry:
             if module_info.name.endswith((".base", ".registry")):
                 continue
             imported = importlib.import_module(module_info.name)
-            for _, obj in inspect.getmembers(imported, inspect.isclass):
+            for name, obj in inspect.getmembers(imported, inspect.isclass):
                 if (
-                    issubclass(obj, BaseCheckModule)
+                    not name.startswith("_")
+                    and issubclass(obj, BaseCheckModule)
                     and obj is not BaseCheckModule
                     and not inspect.isabstract(obj)
+                    and hasattr(obj, "manifest")
                 ):
                     instance = obj()
                     self._modules[instance.manifest.slug] = instance

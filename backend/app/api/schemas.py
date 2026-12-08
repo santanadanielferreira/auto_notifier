@@ -22,6 +22,7 @@ class ModuleDescriptorOut(BaseModel):
     name: str
     description: str
     category: str
+    accent_color: str = "#2563eb"
     execution_mode: str
     default_interval_minutes: int
     requires_auth_session: bool
@@ -86,7 +87,19 @@ class PublicWatcherInfo(BaseModel):
     id: int
     name: str
     module_slug: str
+    module_name: str
+    description: str
+    category: str
+    accent_color: str = "#2563eb"
+    status: str
+    last_summary: Optional[str] = None
+    last_run_at: Optional[datetime] = None
+    subscriptions_count: int = 0
     allow_public_signup: bool
+
+
+class MarketplaceItemOut(PublicWatcherInfo):
+    pass
 
 
 class RenewLinkOut(BaseModel):
