@@ -10,7 +10,7 @@ import { MarketplaceItem } from '../../core/models';
   imports: [CommonModule, RouterLink],
   template: `
     <section class="hero">
-      <h1>Marketplace de Monitoramentos</h1>
+      <h1>Catálogo de Monitoramentos</h1>
       <p>
         Escolha um monitoramento abaixo para se cadastrar e receber alertas instantaneos no
         WhatsApp sempre que surgir uma ocorrencia ou oportunidade.
@@ -25,7 +25,7 @@ import { MarketplaceItem } from '../../core/models';
       <div class="card">Carregando monitoramentos disponiveis...</div>
     } @else if (items().length === 0) {
       <div class="card empty-market">
-        <h3>Nenhum monitoramento publicado no Marketplace ainda</h3>
+        <h3>Nenhum monitoramento publicado no Catálogo ainda</h3>
         <p>Acesse o Painel Admin para ativar os watchers publicos (como as linhas do Metro).</p>
         <a routerLink="/admin" class="btn btn-primary">Ir para o Painel Admin</a>
       </div>
@@ -229,7 +229,7 @@ export class MarketplaceComponent implements OnInit {
         this.loading.set(false);
       },
       error: () => {
-        this.error.set('Nao foi possivel carregar o marketplace.');
+        this.error.set('Nao foi possivel carregar o catálogo.');
         this.loading.set(false);
       },
     });

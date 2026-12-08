@@ -284,7 +284,7 @@ export class DashboardComponent implements OnInit {
       next: (created) => {
         this.seeding.set(false);
         this.feedback.set(
-          `${created.length} linhas do Metro SP configuradas e publicadas no Marketplace.`
+          `${created.length} linhas do Metro SP configuradas e publicadas no Catálogo.`
         );
         this.loadData();
       },

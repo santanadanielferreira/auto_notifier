@@ -13,3 +13,4 @@
 - **AWS SSM `AWS-RunShellScript` no Ubuntu**: roda em `/bin/sh` (`dash`), não `bash`; usar `set -eu` (sem `-o pipefail`).
 - **GOWA v8+ (`go-whatsapp-web-multidevice:latest`)**: exige criar o dispositivo via `POST /devices` (`{"device_id":"default"}`), passar o header `X-Device-Id: default` em `/app/login` e `/send/message`, e enviar Basic Auth (`WA_BASIC_AUTH`).
 - **Links clicáveis no WhatsApp mobile**: o WhatsApp no celular frequentemente quebra links com IP numérico puro ou query string longa (`?token=...`); usar domínio DNS (ex: `15-229-23-117.sslip.io`) e rota curta `/r/<codigo>`.
+- **HTTPS obrigatório para acesso mobile**: navegadores modernos no celular (Chrome HTTPS-First, Safari e WebView do WhatsApp) promovem automaticamente `http://` em domínios para `https://` ou bloqueiam HTTP puro; abrir a porta 443 no Security Group e servir com Caddy 2 + Let's Encrypt em `sslip.io`.

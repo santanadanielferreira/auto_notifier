@@ -17,8 +17,14 @@ services:
     restart: unless-stopped
     depends_on:
       - backend
+    environment:
+      SITE_ADDRESS: "15-229-23-117.sslip.io"
     ports:
       - "80:80"
+      - "443:443"
+    volumes:
+      - ./caddy_data:/data
+      - ./caddy_config:/config
 
   whatsapp:
     image: aldinokemal2104/go-whatsapp-web-multidevice:latest

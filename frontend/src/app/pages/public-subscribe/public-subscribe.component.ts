@@ -12,7 +12,7 @@ import { PublicWatcherInfo } from '../../core/models';
   template: `
     <div class="pub-wrap">
       <div class="pub-card-shell">
-        <a routerLink="/" class="back-link">&larr; Voltar ao Marketplace</a>
+        <a routerLink="/" class="back-link">&larr; Voltar ao Catálogo</a>
 
         <div class="pub-card">
           @if (loading()) {
@@ -43,7 +43,7 @@ import { PublicWatcherInfo } from '../../core/models';
                   Cadastro confirmado para <strong>{{ w.name }}</strong>! Voce recebera alertas no
                   WhatsApp assim que houver novidade.
                 </div>
-                <a routerLink="/" class="btn full-btn">Voltar para o Marketplace</a>
+                <a routerLink="/" class="btn full-btn">Voltar para o Catálogo</a>
               } @else {
                 @if (error()) {
                   <div class="alert alert-error">{{ error() }}</div>
