@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import List
 
@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from app.api.schemas import PublicWatcherInfo
 from app.core.auth import decode_token
 from app.core.config import Settings
 from app.core.crypto import decrypt_dict, encrypt_dict
@@ -228,6 +229,7 @@ def test_auth_protection_secret_masking_and_public_signup(isolated_env, monkeypa
         assert resp_ch.status_code == 201
         ch_data = resp_ch.json()
         assert ch_data["config"]["basic_auth_password"] == "********"
+        assert ch_data["created_at"].endswith("Z")
 
         resp_w = client.post(
             "/api/watchers",
@@ -252,6 +254,19 @@ def test_auth_protection_secret_masking_and_public_signup(isolated_env, monkeypa
         assert resp_w.status_code == 201, resp_w.text
         w_data = resp_w.json()
         assert w_data["config_json"]["cpf"] == "********"
+        assert w_data["created_at"].endswith("Z")
+        naive_info = PublicWatcherInfo(
+            id=1,
+            name="Teste",
+            module_slug="http_monitor",
+            module_name="HTTP",
+            description="Desc",
+            category="geral",
+            status="OK",
+            last_run_at=datetime(2026, 12, 9, 19, 57, 0),
+            allow_public_signup=True,
+        )
+        assert naive_info.model_dump(mode="json")["last_run_at"].endswith("Z")
 
         # Public signup endpoint works when allow_public_signup=True
         pub_info = client.get(f"/api/public/watchers/{w_data['id']}")

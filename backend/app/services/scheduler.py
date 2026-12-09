@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -16,6 +17,11 @@ from app.services.runner import CheckRunner
 
 logger = logging.getLogger(__name__)
 
+try:
+    SAO_PAULO_TZ = ZoneInfo("America/Sao_Paulo")
+except ZoneInfoNotFoundError:
+    SAO_PAULO_TZ = timezone(timedelta(hours=-3))
+
 
 class SchedulerService:
     """Gerencia jobs agendados no APScheduler para cada Watcher ativo."""
@@ -23,7 +29,7 @@ class SchedulerService:
     def __init__(self, runner: CheckRunner, settings: Optional[Settings] = None) -> None:
         self._runner = runner
         self._settings = settings or get_settings()
-        self._scheduler = AsyncIOScheduler()
+        self._scheduler = AsyncIOScheduler(timezone=SAO_PAULO_TZ)
         self._started = False
 
     def start(self) -> None:
@@ -43,7 +49,7 @@ class SchedulerService:
 
     def _build_trigger(self, schedule_type: str, schedule_value: str):
         if schedule_type == "cron":
-            return CronTrigger.from_crontab(schedule_value.strip())
+            return CronTrigger.from_crontab(schedule_value.strip(), timezone=SAO_PAULO_TZ)
         minutes = max(1, int(schedule_value))
         return IntervalTrigger(minutes=minutes)
 

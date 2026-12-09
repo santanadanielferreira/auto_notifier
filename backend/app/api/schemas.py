@@ -1,9 +1,23 @@
 from __future__ import annotations
 
-from datetime import date, datetime
-from typing import Any, Dict, List, Literal, Optional
+from datetime import date, datetime, timezone
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PlainSerializer
+
+
+def _serialize_utc_datetime(value: datetime) -> str:
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    else:
+        value = value.astimezone(timezone.utc)
+    return value.isoformat().replace("+00:00", "Z")
+
+
+UtcDatetime = Annotated[
+    datetime,
+    PlainSerializer(_serialize_utc_datetime, return_type=str),
+]
 
 
 class LoginRequest(BaseModel):
@@ -74,13 +88,13 @@ class WatcherOut(BaseModel):
     last_state_json: Dict[str, Any]
     last_summary: Optional[str]
     has_session_data: bool
-    last_run_at: Optional[datetime]
-    last_match_at: Optional[datetime]
-    next_run_at: Optional[datetime] = None
+    last_run_at: Optional[UtcDatetime]
+    last_match_at: Optional[UtcDatetime]
+    next_run_at: Optional[UtcDatetime] = None
     channel_ids: List[int]
     subscriptions_count: int = 0
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
 
 
 class PublicWatcherInfo(BaseModel):
@@ -93,7 +107,7 @@ class PublicWatcherInfo(BaseModel):
     accent_color: str = "#2563eb"
     status: str
     last_summary: Optional[str] = None
-    last_run_at: Optional[datetime] = None
+    last_run_at: Optional[UtcDatetime] = None
     subscriptions_count: int = 0
     allow_public_signup: bool
 
@@ -126,8 +140,8 @@ class ChannelOut(BaseModel):
     channel_type: str
     config: Dict[str, Any]
     is_active: bool
-    created_at: datetime
-    updated_at: datetime
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
 
 
 class ChannelTestRequest(BaseModel):
@@ -139,8 +153,8 @@ class CheckRunOut(BaseModel):
     id: int
     watcher_id: int
     watcher_name: Optional[str] = None
-    started_at: datetime
-    finished_at: datetime
+    started_at: UtcDatetime
+    finished_at: UtcDatetime
     duration_ms: int
     status: str
     summary: str
@@ -169,9 +183,8 @@ class SubscriberOut(BaseModel):
     phone: str
     email: Optional[str]
     is_active: bool
-    created_at: datetime
-    updated_at: datetime
-
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
 
 class SubscriptionCreate(BaseModel):
     subscriber_id: int
@@ -198,4 +211,4 @@ class WatcherSubscriptionOut(BaseModel):
     preferred_posts: Optional[str]
     last_notified_value: Optional[str]
     is_active: bool
-    created_at: datetime
+    created_at: UtcDatetime

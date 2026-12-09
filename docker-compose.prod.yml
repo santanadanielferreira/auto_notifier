@@ -6,6 +6,8 @@ services:
     shm_size: 512m
     env_file:
       - .env
+    environment:
+      TZ: "America/Sao_Paulo"
     volumes:
       - ./data:/app/data
     ports:
@@ -34,6 +36,7 @@ services:
     env_file:
       - .env
     environment:
+      TZ: "America/Sao_Paulo"
       APP_BASIC_AUTH: ${WA_BASIC_AUTH:-admin:changeme}
     volumes:
       - ./whatsapp-data:/app/storages
